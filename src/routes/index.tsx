@@ -32,6 +32,15 @@ import { StoreKeeperRequestsPage } from '@/pages/store-keeper/RequestsPage'
 
 import { AppShellErrorBoundaryRoute, LazyInventoryGridRoute } from './LazyRoutes'
 import { ProtectedRoute } from './ProtectedRoute'
+import { AccountsChartOfAccountsPage } from '@/pages/accounts/ChartOfAccountsPage'
+import { AccountsGeneralLedgerPage } from '@/pages/accounts/GeneralLedgerPage'
+import { AccountsInvoiceDetailPage } from '@/pages/accounts/InvoiceDetailPage'
+import { AccountsInvoicesPage } from '@/pages/accounts/InvoicesPage'
+import { AccountsJournalPage } from '@/pages/accounts/JournalPage'
+import { AccountsOverviewPage } from '@/pages/accounts/AccountsOverviewPage'
+import { AccountsLayout } from '@/pages/accounts/AccountsLayout'
+import { AccountsPaymentsPage } from '@/pages/accounts/PaymentsPage'
+import { AccountsReportsPage } from '@/pages/accounts/ReportsPage'
 
 export const router = createBrowserRouter([
   {
@@ -40,13 +49,35 @@ export const router = createBrowserRouter([
     errorElement: <RouteErrorFallback />,
   },
   {
-    element: <ProtectedRoute allowRoles={['ADMIN', 'STORE_KEEPER', 'EMPLOYEE']} />,
+    element: <ProtectedRoute allowRoles={['ADMIN', 'STORE_KEEPER', 'EMPLOYEE', 'ACCOUNTANT']} />,
     errorElement: <RouteErrorFallback />,
     children: [
       {
         element: <AppShellErrorBoundaryRoute />,
         errorElement: <RouteErrorFallback />,
         children: [
+          {
+            // Accounts workspace: full access for ADMIN/ACCOUNTANT; STORE_KEEPER read-only.
+            // Pages hide mutating actions for STORE_KEEPER; the API remains the source of truth.
+            element: <ProtectedRoute allowRoles={['ADMIN', 'ACCOUNTANT', 'STORE_KEEPER']} />,
+            errorElement: <RouteErrorFallback />,
+            children: [
+              {
+                element: <AccountsLayout />,
+                children: [
+                  { path: '/accounts', element: <AccountsOverviewPage /> },
+                  { path: '/accounts/chart', element: <AccountsChartOfAccountsPage /> },
+                  { path: '/accounts/journal', element: <AccountsJournalPage /> },
+                  { path: '/accounts/journal/:id', element: <AccountsJournalPage /> },
+                  { path: '/accounts/ledger', element: <AccountsGeneralLedgerPage /> },
+                  { path: '/accounts/invoices', element: <AccountsInvoicesPage /> },
+                  { path: '/accounts/invoices/:id', element: <AccountsInvoiceDetailPage /> },
+                  { path: '/accounts/payments', element: <AccountsPaymentsPage /> },
+                  { path: '/accounts/reports', element: <AccountsReportsPage /> },
+                ],
+              },
+            ],
+          },
           {
             element: <ProtectedRoute allowRoles={['ADMIN']} />,
             errorElement: <RouteErrorFallback />,

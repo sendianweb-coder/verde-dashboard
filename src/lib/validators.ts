@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-const roleSchema = z.enum(['ADMIN', 'STORE_KEEPER', 'EMPLOYEE'])
+const roleSchema = z.enum(['ADMIN', 'STORE_KEEPER', 'EMPLOYEE', 'ACCOUNTANT'])
 const orderStatusSchema = z.enum(['PENDING', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED'])
 
 export const loginSchema = z.object({
