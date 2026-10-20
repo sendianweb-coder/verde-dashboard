@@ -42,12 +42,14 @@ const roleLabels: Record<User['role'], string> = {
   ADMIN: 'Admin',
   STORE_KEEPER: 'Store Keeper',
   EMPLOYEE: 'Employee',
+  ACCOUNTANT: 'Accountant',
 }
 
 const roleStyles: Record<User['role'], string> = {
   ADMIN: 'bg-approved-bg text-approved-text',
   STORE_KEEPER: 'bg-picked-up-bg text-picked-up-text',
   EMPLOYEE: 'bg-surface text-text-secondary',
+  ACCOUNTANT: 'bg-processing-bg text-processing-text',
 }
 
 const statusFilterLabels: Record<UserStatusFilter, string> = {
@@ -565,6 +567,7 @@ export function AdminUsersPage() {
                   <option value="ADMIN">Admin</option>
                   <option value="STORE_KEEPER">Store Keeper</option>
                   <option value="EMPLOYEE">Employee</option>
+                  <option value="ACCOUNTANT">Accountant</option>
                 </select>
               </FormField>
 
