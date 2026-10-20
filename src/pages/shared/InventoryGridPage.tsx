@@ -2,8 +2,9 @@ import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
 import enUS from '@univerjs/preset-sheets-core/locales/en-US'
 import { createUniver, LocaleType } from '@univerjs/presets'
 import type { IWorkbookData } from '@univerjs/presets'
-import { AlertCircle, CheckCircle2, Maximize2, Minimize2, RefreshCw, Save, Trash2 } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Maximize2, Minimize2, RefreshCw, Save, Trash2, Upload } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import '@univerjs/preset-sheets-core/lib/index.css'
@@ -432,6 +433,7 @@ const buildDirtyRowsFromWorkbook = (workbook: UniverWorkbookSnapshot, baseline: 
 }
 
 export function InventoryGridPage() {
+  const navigate = useNavigate()
   const inventoryGridCardRef = useRef<HTMLDivElement>(null)
   const univerContainerRef = useRef<HTMLDivElement>(null)
   const univerAPIRef = useRef<UniverInstances['univerAPI'] | null>(null)
@@ -1384,6 +1386,24 @@ export function InventoryGridPage() {
         subtitle="Edit inventory values, then click Save. Changes are validated server-side before updating stock. Use the sheet tabs below to switch categories."
         action={
           <div className="flex flex-wrap items-center gap-2">
+            {currentUserRole === 'ADMIN' ? (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={hasClientWork || isSaving || inventoryWorkbookQuery.isFetching}
+                title={
+                  hasClientWork
+                    ? 'Save or resolve your workbook changes before importing Excel.'
+                    : isSaving || inventoryWorkbookQuery.isFetching
+                      ? 'Wait for the current save or refresh to finish.'
+                      : 'Import new products from an Excel workbook'
+                }
+                onClick={() => navigate('/admin/inventory-import')}
+              >
+                <Upload className="size-4" />
+                Import Excel
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="secondary"

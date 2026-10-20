@@ -1,0 +1,165 @@
+export type ImportField =
+  | 'sku'
+  | 'name'
+  | 'latinName'
+  | 'potSize'
+  | 'height'
+  | 'price'
+  | 'totalQuantity'
+  | 'imageUrl'
+  | 'published'
+
+export type ImportCellType = 'string' | 'number' | 'boolean' | 'date' | 'error' | 'formula' | 'merged' | 'empty'
+
+export interface ImportCell {
+  column: number
+  type: ImportCellType
+  value?: string | number | boolean
+  formula?: string
+  error?: string
+}
+
+export interface ImportSourceRow {
+  rowIndex: number
+  cells: ImportCell[]
+}
+
+export interface ImportSheetColumn {
+  index: number
+  letter: string
+  header: string
+}
+
+export interface UploadedSheet {
+  index: number
+  name: string
+  hidden: boolean
+  nonEmptyRowCount: number
+  columns: ImportSheetColumn[]
+  sampleRows: ImportSourceRow[]
+}
+
+export interface UploadedImportJob {
+  id: string
+  status: string
+  format: string
+  sourceFileName: string | null
+  totalRows: number
+  createdAt: string
+  expiresAt: string | null
+}
+
+export interface UploadInventoryWorkbookImportResult {
+  job: UploadedImportJob
+  sheets: UploadedSheet[]
+}
+
+export type ImportCategoryRef =
+  | { mode: 'existing'; categoryId: string }
+  | { mode: 'new'; name: string; parentId?: string | null }
+
+export type ImportMappingSource = { columnIndex: number } | { constant: string | number | boolean }
+
+export interface ImportSheetMapping {
+  field: ImportField
+  source: ImportMappingSource
+}
+
+export interface ImportSheetConfig {
+  sheetIndex: number
+  headerRowIndex: number
+  category: ImportCategoryRef
+  mappings: ImportSheetMapping[]
+}
+
+export interface ImportPreviewRequest {
+  sheets: ImportSheetConfig[]
+}
+
+export interface ImportRowError {
+  field?: ImportField
+  code: string
+  message: string
+}
+
+export type ImportRowStatus = 'PENDING' | 'CREATE' | 'DUPLICATE' | 'INVALID' | 'CREATED' | 'FAILED' | 'SKIPPED'
+
+export interface ImportRowPreview {
+  sheetIndex: number
+  sheetName: string
+  rowIndex: number
+  status: ImportRowStatus
+  sku?: string
+  errors: ImportRowError[]
+  productId?: string
+  payload?: Record<string, unknown>
+}
+
+export interface ImportPreviewSummary {
+  job: {
+    id: string
+    revision: number
+    status: string
+    totalRows: number
+    processedRows: number
+  }
+  summary: {
+    create: number
+    duplicate: number
+    invalid: number
+    skipped: number
+    total: number
+  }
+  syncEnabled: boolean
+  rows: ImportRowPreview[]
+}
+
+export interface ImportRowCounts {
+  pending: number
+  create: number
+  duplicate: number
+  invalid: number
+  created: number
+  failed: number
+  skipped: number
+}
+
+export interface ImportJobStatus {
+  id: string
+  status: string
+  format: string
+  revision: number
+  sourceFileName: string | null
+  totalRows: number
+  processedRows: number
+  createdCount: number
+  updatedCount: number
+  skippedCount: number
+  errorCount: number
+  syncEnabled: boolean
+  createdAt: string
+  expiresAt: string | null
+  completedAt: string | null
+  rowCounts: ImportRowCounts
+}
+
+export interface ImportSourceRowsResponse {
+  total: number
+  limit: number
+  offset: number
+  rows: Array<{ sheetIndex: number; rowIndex: number; cells: ImportCell[] }>
+}
+
+export interface ImportRowsResponse {
+  total: number
+  limit: number
+  offset: number
+  statusCounts: ImportRowCounts
+  rows: ImportRowPreview[]
+}
+
+export interface ImportRowsQuery {
+  offset?: number
+  limit?: number
+  status?: ImportRowStatus
+}

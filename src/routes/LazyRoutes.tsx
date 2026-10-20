@@ -11,6 +11,12 @@ const InventoryGridPage = lazy(() =>
   })),
 )
 
+const InventoryImportPage = lazy(() =>
+  import('@/pages/admin/InventoryImportPage').then((module) => ({
+    default: module.InventoryImportPage,
+  })),
+)
+
 export function AppShellErrorBoundaryRoute() {
   const location = useLocation()
 
@@ -25,6 +31,14 @@ export function LazyInventoryGridRoute() {
   return (
     <Suspense fallback={<RouteLoadingFallback label="Loading inventory grid..." />}>
       <InventoryGridPage />
+    </Suspense>
+  )
+}
+
+export function LazyInventoryImportRoute() {
+  return (
+    <Suspense fallback={<RouteLoadingFallback label="Loading Excel import..." />}>
+      <InventoryImportPage />
     </Suspense>
   )
 }
