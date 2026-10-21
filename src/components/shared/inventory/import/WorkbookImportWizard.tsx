@@ -28,6 +28,7 @@ import {
   useUploadInventoryWorkbookImport,
 } from '@/hooks/useInventoryWorkbookImport'
 import { getErrorMessage } from '@/lib/errors'
+import { prepareWorkbookUpload } from '@/lib/inventoryGrid/import/prepareWorkbookUpload'
 import { cn } from '@/lib/utils'
 import type {
   ImportField,
@@ -50,6 +51,8 @@ interface SheetState {
   categoryId: string
   newCategoryName: string
   mappings: Record<ImportField, MappingChoice>
+  priceFormat: 'plain' | 'currency'
+  nameFallbackColumnIndex: number
 }
 
 interface FieldDefinition {
@@ -86,6 +89,53 @@ const HEADER_ALIASES: Record<ImportField, string[]> = {
 
 const normalizeHeader = (value: string) => value.trim().toLowerCase()
 
+const findColumnByHeader = (sheet: UploadedSheet, aliases: string[]) =>
+  sheet.columns.find((column) => aliases.includes(normalizeHeader(column.header)))
+
+const detectNameFallback = (sheet: UploadedSheet, mappings: Record<ImportField, MappingChoice>): number => {
+  const nameChoice = mappings.name
+  const nameColumn =
+    nameChoice.mode === 'column' ? sheet.columns.find((column) => column.index === nameChoice.columnIndex) : undefined
+  const latinColumn = findColumnByHeader(sheet, ['latin name'])
+
+  // Common Name is often blank in nursery sheets; Latin Name is the reliable
+  // fallback, but only when the user has actually mapped Common Name.
+  return nameColumn && normalizeHeader(nameColumn.header) === 'common name' && latinColumn ? latinColumn.index : 0
+}
+
+const detectPriceFormat = (sheet: UploadedSheet, mappings: Record<ImportField, MappingChoice>): 'plain' | 'currency' => {
+  const priceChoice = mappings.price
+  if (priceChoice.mode !== 'column') {
+    return 'plain'
+  }
+
+  const column = sheet.columns.find((candidate) => candidate.index === priceChoice.columnIndex)
+  if (!column) {
+    return 'plain'
+  }
+
+  if (/\b(?:qr|qar|sar|aed|usd|currency)\b/i.test(column.header)) {
+    return 'currency'
+  }
+
+  const sample = sheet.sampleRows
+    .flatMap((row) => row.cells)
+    .find((cell) => cell.column === priceChoice.columnIndex && cell.type === 'string')
+  return sample && typeof sample.value === 'string' && /[\p{L}$€£]/u.test(sample.value) && /\d/.test(sample.value)
+    ? 'currency'
+    : 'plain'
+}
+
+const formatBytes = (bytes: number) => {
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  }
+  if (bytes >= 1024) {
+    return `${Math.round(bytes / 1024)} KB`
+  }
+  return `${bytes} bytes`
+}
+
 const makeDefaultMappings = (sheet: UploadedSheet): Record<ImportField, MappingChoice> => {
   const mappings = {} as Record<ImportField, MappingChoice>
 
@@ -107,6 +157,7 @@ const makeSheetState = (
   categories: Array<{ id: string; name: string }>,
 ): SheetState => {
   const exactCategory = categories.find((category) => category.name.trim().toLowerCase() === sheet.name.trim().toLowerCase())
+  const mappings = makeDefaultMappings(sheet)
 
   return {
     included: !sheet.hidden && sheet.nonEmptyRowCount > 0,
@@ -114,7 +165,9 @@ const makeSheetState = (
     categoryMode: exactCategory ? 'existing' : 'new',
     categoryId: exactCategory?.id ?? '',
     newCategoryName: sheet.name,
-    mappings: makeDefaultMappings(sheet),
+    mappings,
+    priceFormat: detectPriceFormat(sheet, mappings),
+    nameFallbackColumnIndex: detectNameFallback(sheet, mappings),
   }
 }
 
@@ -217,6 +270,8 @@ const buildPreviewRequest = (
           ? { mode: 'existing', categoryId: state.categoryId }
           : { mode: 'new', name: state.newCategoryName.trim() },
       mappings,
+      priceFormat: state.priceFormat ?? 'plain',
+      nameFallbackColumnIndex: state.nameFallbackColumnIndex || null,
     })
   }
 
@@ -488,6 +543,12 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
   const [rowOffset, setRowOffset] = useState(0)
   const [rowStatus, setRowStatus] = useState<ImportRowStatus | ''>('')
   const [jobId, setJobId] = useState<string | null>(resumedJobId)
+  const [prepareState, setPrepareState] = useState<{
+    status: 'idle' | 'preparing' | 'prepared'
+    originalBytes?: number
+    uploadBytes?: number
+    removedEntries?: number
+  }>({ status: 'idle' })
 
   const previewMutation = usePreviewInventoryWorkbookImport(jobId)
   const commitMutation = useCommitInventoryWorkbookImport(jobId)
@@ -534,8 +595,16 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
       return
     }
     setActionError(null)
+    setPrepareState({ status: 'preparing' })
     try {
-      const result = await uploadMutation.mutateAsync(file)
+      const prepared = await prepareWorkbookUpload(file)
+      setPrepareState({
+        status: 'prepared',
+        originalBytes: prepared.originalBytes,
+        uploadBytes: prepared.uploadBytes,
+        removedEntries: prepared.removedEntries,
+      })
+      const result = await uploadMutation.mutateAsync(prepared.file)
       const nextStates = Object.fromEntries(
         result.sheets.map((sheet) => [sheet.index, makeSheetState(sheet, categories)]),
       ) as Record<number, SheetState>
@@ -549,7 +618,8 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
       setRowStatus('')
       setStep(2)
     } catch (error) {
-      setActionError(getErrorMessage(error, { context: 'create', fallback: 'Unable to read the workbook.' }))
+      setPrepareState({ status: 'idle' })
+      setActionError(getErrorMessage(error, { context: 'create', fallback: 'Unable to prepare the workbook.' }))
     }
   }
 
@@ -611,6 +681,7 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
     setRowOffset(0)
     setRowStatus('')
     setJobId(null)
+    setPrepareState({ status: 'idle' })
     setSearchParams({})
     clearStoredWizardState()
   }
@@ -637,6 +708,8 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
             <CardTitle>Upload an Excel workbook</CardTitle>
             <CardDescription>
               Import creates new products only. Existing SKUs are reported and skipped; nothing is updated.
+              Large workbooks are prepared locally: embedded photos are removed in the browser and only the
+              spreadsheet values are uploaded.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -649,15 +722,45 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
                 type="file"
                 accept=".xlsx"
                 className="block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary file:mr-3 file:rounded-md file:border-0 file:bg-brand-600 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-text-inverse"
-                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+                onChange={(event) => {
+                  setFile(event.target.files?.[0] ?? null)
+                  setPrepareState({ status: 'idle' })
+                }}
               />
               <p className="text-xs text-text-secondary">
-                Maximum 10 MB, 25 sheets, 10,000 rows. Formulas and error cells cannot be imported.
+                Maximum 10 MB uploaded, 25 sheets, 10,000 rows. Embedded photos are removed locally before upload;
+                formulas and error cells cannot be imported.
               </p>
+              <div aria-live="polite" className="text-xs text-text-secondary">
+                {prepareState.status === 'preparing' ? (
+                  <span className="flex items-center gap-2">
+                    <Loader2 className="size-3 animate-spin" /> Removing embedded images in your browser...
+                  </span>
+                ) : null}
+                {prepareState.status === 'prepared' && prepareState.originalBytes !== undefined ? (
+                  <span>
+                    Prepared locally: {formatBytes(prepareState.originalBytes)} → {formatBytes(prepareState.uploadBytes ?? 0)}
+                    {prepareState.removedEntries ? ` (${prepareState.removedEntries} embedded media entries removed)` : ''}
+                    . Only values are uploaded.
+                  </span>
+                ) : null}
+              </div>
             </div>
-            <Button type="button" onClick={() => void handleUpload()} disabled={uploadMutation.isPending || !file}>
-              {uploadMutation.isPending ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
-              {uploadMutation.isPending ? 'Reading workbook...' : 'Upload and choose sheets'}
+            <Button
+              type="button"
+              onClick={() => void handleUpload()}
+              disabled={uploadMutation.isPending || prepareState.status === 'preparing' || !file}
+            >
+              {uploadMutation.isPending || prepareState.status === 'preparing' ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <Upload className="size-4" />
+              )}
+              {uploadMutation.isPending
+                ? 'Uploading values...'
+                : prepareState.status === 'preparing'
+                  ? 'Preparing workbook...'
+                  : 'Upload and choose sheets'}
             </Button>
           </CardContent>
         </Card>
@@ -800,6 +903,61 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
                       state={state}
                       onMappingChange={(field, next) => updateMapping(sheet.index, field, next)}
                     />
+                    <div className="grid gap-3 rounded-lg border border-border p-3 md:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor={`price-format-${sheet.index}`}
+                          className="mb-1 block text-xs font-medium text-text-primary"
+                        >
+                          Price format
+                        </label>
+                        <select
+                          id={`price-format-${sheet.index}`}
+                          className="h-9 w-full rounded-lg border border-border bg-background px-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
+                          value={state.priceFormat ?? 'plain'}
+                          onChange={(event) =>
+                            updateSheetState(sheet.index, {
+                              priceFormat: event.target.value as 'plain' | 'currency',
+                            })
+                          }
+                        >
+                          <option value="plain">Plain number (700 or 700.50)</option>
+                          <option value="currency">Strip currency (QR 700, $1,234.50)</option>
+                        </select>
+                        <p className="mt-1 text-xs text-text-secondary">
+                          Currency mode removes letters, symbols, and thousands commas before validating the price.
+                        </p>
+                      </div>
+                      <div>
+                        <label
+                          htmlFor={`name-fallback-${sheet.index}`}
+                          className="mb-1 block text-xs font-medium text-text-primary"
+                        >
+                          Name fallback if blank
+                        </label>
+                        <select
+                          id={`name-fallback-${sheet.index}`}
+                          className="h-9 w-full rounded-lg border border-border bg-background px-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
+                          value={state.nameFallbackColumnIndex || 0}
+                          onChange={(event) =>
+                            updateSheetState(sheet.index, {
+                              nameFallbackColumnIndex: Number(event.target.value),
+                            })
+                          }
+                        >
+                          <option value={0}>None</option>
+                          {sheet.columns.map((column) => (
+                            <option key={column.index} value={column.index}>
+                              {column.letter}
+                              {column.header ? ` · ${column.header}` : ''}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="mt-1 text-xs text-text-secondary">
+                          Used only when the mapped Name cell is blank or invalid. The primary Name still wins.
+                        </p>
+                      </div>
+                    </div>
                     <details className="text-sm">
                       <summary className="cursor-pointer text-text-secondary">Preview first rows</summary>
                       <div className="mt-2">

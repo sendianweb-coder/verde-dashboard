@@ -65,11 +65,15 @@ export interface ImportSheetMapping {
   source: ImportMappingSource
 }
 
+export type ImportPriceFormat = 'plain' | 'currency'
+
 export interface ImportSheetConfig {
   sheetIndex: number
   headerRowIndex: number
   category: ImportCategoryRef
   mappings: ImportSheetMapping[]
+  priceFormat?: ImportPriceFormat
+  nameFallbackColumnIndex?: number | null
 }
 
 export interface ImportPreviewRequest {
