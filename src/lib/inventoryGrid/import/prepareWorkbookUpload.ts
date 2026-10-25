@@ -1,9 +1,18 @@
 // Prepares a large .xlsx for the existing 10 MB upload endpoint by removing
-// embedded media in a Web Worker. Small workbooks are uploaded unchanged.
+// embedded media in a Web Worker — and extracts those photos (floating +
+// Excel 365 in-cell images) so the import can attach them to the new
+// products. Small workbooks are uploaded unchanged but still scanned for
+// embedded images.
 
-import type { StripWorkbookResult } from './stripWorkbookMedia'
+import type { ExtractedImageAssignment } from './extractWorkbookMedia'
 
-export const WORKBOOK_UPLOAD_LIMIT_BYTES = 10 * 1024 * 1024
+export interface PreparedImageUploadEntry {
+  fingerprint: string
+  fileName: string
+  compressedSha256: string
+  assignments: ExtractedImageAssignment[]
+  file: File
+}
 
 export interface PreparedWorkbookUpload {
   file: File
@@ -11,10 +20,21 @@ export interface PreparedWorkbookUpload {
   uploadBytes: number
   removedEntries: number
   stripped: boolean
+  images: PreparedImageUploadEntry[]
+  ignoredAnchors: number
+  unreadableImages: number
 }
 
-interface WorkerSuccess extends StripWorkbookResult {
+interface WorkerSuccess {
   ok: true
+  buffer: ArrayBuffer
+  originalBytes: number
+  strippedBytes: number
+  removedEntries: number
+  ignoredAnchors: number
+  unreadableImages: number
+  images: Array<Omit<PreparedImageUploadEntry, 'file'>>
+  imageBuffers: ArrayBuffer[]
 }
 
 interface WorkerFailure {
@@ -22,7 +42,7 @@ interface WorkerFailure {
   error: string
 }
 
-const stripInWorker = (file: File): Promise<WorkerSuccess> =>
+const extractInWorker = (file: File): Promise<WorkerSuccess> =>
   new Promise((resolve, reject) => {
     const worker = new Worker(new URL('../../../workers/workbookMediaStrip.worker.ts', import.meta.url), {
       type: 'module',
@@ -47,6 +67,8 @@ const stripInWorker = (file: File): Promise<WorkerSuccess> =>
     worker.postMessage({ file })
   })
 
+export const WORKBOOK_UPLOAD_LIMIT_BYTES = 10 * 1024 * 1024
+
 const formatBytes = (bytes: number) => {
   if (bytes >= 1024 * 1024) {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
@@ -58,35 +80,32 @@ const formatBytes = (bytes: number) => {
 }
 
 export async function prepareWorkbookUpload(file: File): Promise<PreparedWorkbookUpload> {
-  if (file.size <= WORKBOOK_UPLOAD_LIMIT_BYTES) {
-    return {
-      file,
-      originalBytes: file.size,
-      uploadBytes: file.size,
-      removedEntries: 0,
-      stripped: false,
-    }
-  }
+  const result = await extractInWorker(file)
+  const preparedFile = new File([result.buffer], file.name, { type: file.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
 
-  const result = await stripInWorker(file)
+  const images: PreparedImageUploadEntry[] = result.images.map((entry, index) => ({
+    ...entry,
+    file: new File([result.imageBuffers[index]], entry.fileName, { type: 'image/jpeg' }),
+  }))
 
-  if (result.strippedBytes > WORKBOOK_UPLOAD_LIMIT_BYTES) {
+  if (preparedFile.size > WORKBOOK_UPLOAD_LIMIT_BYTES) {
     throw new Error(
-      result.removedEntries === 0
-        ? `This ${formatBytes(file.size)} workbook has no embedded images to remove. Save a values-only copy and try again (the upload limit is 10 MB).`
-        : `The workbook is still ${formatBytes(result.strippedBytes)} after removing embedded images. The upload limit is 10 MB; save a values-only copy and try again.`,
+      images.length > 0
+        ? `The workbook is still ${formatBytes(preparedFile.size)} after removing embedded images. The upload limit is 10 MB; save a values-only copy and try again.`
+        : `This ${formatBytes(result.originalBytes)} workbook has no embedded images to remove. Save a values-only copy and try again (the upload limit is 10 MB).`,
     )
   }
-
-  const preparedFile = new File([result.buffer], file.name, {
-    type: file.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  })
 
   return {
     file: preparedFile,
     originalBytes: result.originalBytes,
-    uploadBytes: result.strippedBytes,
+    uploadBytes: preparedFile.size,
     removedEntries: result.removedEntries,
-    stripped: true,
+    stripped: result.strippedBytes !== result.originalBytes,
+    images,
+    ignoredAnchors: result.ignoredAnchors,
+    unreadableImages: result.unreadableImages,
   }
 }
+
+export { formatBytes }

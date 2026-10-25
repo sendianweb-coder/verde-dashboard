@@ -7,7 +7,9 @@ import type {
   ImportRowsQuery,
   ImportRowsResponse,
   ImportSourceRowsResponse,
+  UploadImportImagesResult,
   UploadInventoryWorkbookImportResult,
+  ImportImageUploadEntry,
 } from '@/types/inventoryWorkbookImport'
 
 const BASE = '/inventory/workbook/imports'
@@ -24,8 +26,7 @@ export async function uploadInventoryWorkbookImport(file: File): Promise<UploadI
   return data.data
 }
 
-export async function getInventoryImportJob(jobId: string): Promise<ImportJobStatus> {
-  const { data } = await apiClient.get<ApiSuccessResponse<ImportJobStatus>>(`${BASE}/${encodeURIComponent(jobId)}`)
+export async function getInventoryImportJob(jobId: string): Promise<ImportJobStatus> {  const { data } = await apiClient.get<ApiSuccessResponse<ImportJobStatus>>(`${BASE}/${encodeURIComponent(jobId)}`)
   return data.data
 }
 
@@ -47,6 +48,34 @@ export async function previewInventoryWorkbookImport(
   const { data } = await apiClient.post<ApiSuccessResponse<ImportPreviewSummary>>(
     `${BASE}/${encodeURIComponent(jobId)}/preview`,
     payload,
+  )
+  return data.data
+}
+
+export async function uploadInventoryImportImages(
+  jobId: string,
+  entries: ImportImageUploadEntry[],
+): Promise<UploadImportImagesResult> {
+  const formData = new FormData()
+  formData.append(
+    'manifest',
+    JSON.stringify(
+      entries.map(({ fingerprint, fileName, compressedSha256, assignments }) => ({
+        fingerprint,
+        fileName,
+        compressedSha256,
+        assignments,
+      })),
+    ),
+  )
+  for (const entry of entries) {
+    formData.append('files', entry.file, entry.fileName)
+  }
+
+  const { data } = await apiClient.post<ApiSuccessResponse<UploadImportImagesResult>>(
+    `${BASE}/${encodeURIComponent(jobId)}/images`,
+    formData,
+    { headers: { 'Content-Type': undefined } },
   )
   return data.data
 }

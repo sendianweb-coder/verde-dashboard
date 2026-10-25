@@ -1,15 +1,21 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  Check,
   CheckCircle2,
+  Clock,
+  Copy,
   Download,
   FileSpreadsheet,
+  Image as ImageIcon,
   Loader2,
   RefreshCw,
+  SkipForward,
   Upload,
+  X,
 } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
@@ -25,10 +31,12 @@ import {
   useInventoryImportRows,
   usePreviewInventoryWorkbookImport,
   useRetryInventoryWorkbookImport,
+  useUploadInventoryImportImages,
   useUploadInventoryWorkbookImport,
 } from '@/hooks/useInventoryWorkbookImport'
 import { getErrorMessage } from '@/lib/errors'
 import { prepareWorkbookUpload } from '@/lib/inventoryGrid/import/prepareWorkbookUpload'
+import type { PreparedImageUploadEntry } from '@/lib/inventoryGrid/import/prepareWorkbookUpload'
 import { cn } from '@/lib/utils'
 import type {
   ImportField,
@@ -53,6 +61,14 @@ interface SheetState {
   mappings: Record<ImportField, MappingChoice>
   priceFormat: 'plain' | 'currency'
   nameFallbackColumnIndex: number
+  /** Columns that contain embedded pictures (not URLs) in this sheet. */
+  embeddedPhotoColumns?: number[]
+  embeddedPhotoCount?: number
+}
+
+interface EmbeddedPhotoInfo {
+  columns: number[]
+  count: number
 }
 
 interface FieldDefinition {
@@ -71,7 +87,7 @@ const FIELDS: FieldDefinition[] = [
   { key: 'height', label: 'Height', required: false, constantAllowed: true, constantType: 'text' },
   { key: 'price', label: 'Price', required: true, constantAllowed: true, constantType: 'number' },
   { key: 'totalQuantity', label: 'Total Qty', required: true, constantAllowed: true, constantType: 'integer' },
-  { key: 'imageUrl', label: 'Image URL', required: false, constantAllowed: true, constantType: 'text' },
+  { key: 'imageUrl', label: 'Image URL (URLs only)', required: false, constantAllowed: true, constantType: 'text' },
   { key: 'published', label: 'Published', required: false, constantAllowed: true, constantType: 'boolean' },
 ]
 
@@ -136,13 +152,18 @@ const formatBytes = (bytes: number) => {
   return `${bytes} bytes`
 }
 
-const makeDefaultMappings = (sheet: UploadedSheet): Record<ImportField, MappingChoice> => {
+const makeDefaultMappings = (
+  sheet: UploadedSheet,
+  embeddedPhotoColumns: number[] = [],
+): Record<ImportField, MappingChoice> => {
   const mappings = {} as Record<ImportField, MappingChoice>
 
   for (const definition of FIELDS) {
     const aliases = HEADER_ALIASES[definition.key]
     const column = sheet.columns.find((candidate) => aliases.includes(normalizeHeader(candidate.header)))
-    mappings[definition.key] = column ? { mode: 'column', columnIndex: column.index } : { mode: 'skip' }
+    // A column holding embedded pictures is not a value source for any field.
+    const usable = column && !embeddedPhotoColumns.includes(column.index)
+    mappings[definition.key] = usable ? { mode: 'column', columnIndex: column.index } : { mode: 'skip' }
   }
 
   // New products start unpublished unless the sheet explicitly maps/sets it.
@@ -155,9 +176,11 @@ const makeDefaultMappings = (sheet: UploadedSheet): Record<ImportField, MappingC
 const makeSheetState = (
   sheet: UploadedSheet,
   categories: Array<{ id: string; name: string }>,
+  embeddedPhotos?: EmbeddedPhotoInfo,
 ): SheetState => {
   const exactCategory = categories.find((category) => category.name.trim().toLowerCase() === sheet.name.trim().toLowerCase())
-  const mappings = makeDefaultMappings(sheet)
+  const embeddedPhotoColumns = embeddedPhotos?.columns ?? []
+  const mappings = makeDefaultMappings(sheet, embeddedPhotoColumns)
 
   return {
     included: !sheet.hidden && sheet.nonEmptyRowCount > 0,
@@ -168,6 +191,8 @@ const makeSheetState = (
     mappings,
     priceFormat: detectPriceFormat(sheet, mappings),
     nameFallbackColumnIndex: detectNameFallback(sheet, mappings),
+    embeddedPhotoColumns,
+    embeddedPhotoCount: embeddedPhotos?.count ?? 0,
   }
 }
 
@@ -295,45 +320,102 @@ const statusTone = (status: ImportRowStatus) => {
 }
 
 const StatusBadge = ({ status }: { status: ImportRowStatus }) => (
-  <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold', statusTone(status))}>{status}</span>
+  <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold', statusTone(status))}>
+    {status}
+  </span>
 )
 
-const StepHeader = ({ step }: { step: 1 | 2 | 3 | 4 }) => {
-  const labels = ['Upload', 'Map columns', 'Preview', 'Import']
-  return (
-    <ol className="flex flex-wrap gap-2 text-sm" aria-label="Import steps">
-      {labels.map((label, index) => {
-        const value = (index + 1) as 1 | 2 | 3 | 4
-        return (
-          <li
-            key={label}
-            className={cn(
-              'rounded-full border px-3 py-1',
-              value === step
-                ? 'border-brand-600 bg-brand-100 text-brand-700'
-                : value < step
-                  ? 'border-border bg-surface text-text-primary'
-                  : 'border-border text-text-secondary',
-            )}
-            aria-current={value === step ? 'step' : undefined}
-          >
-            {value}. {label}
-          </li>
-        )
-      })}
-    </ol>
-  )
+const StatTile = ({
+  label,
+  value,
+  icon,
+  iconClassName,
+  valueClassName,
+}: {
+  label: string
+  value: number
+  icon: ReactNode
+  iconClassName: string
+  valueClassName?: string
+}) => (
+  <div className="flex items-start gap-3 rounded-lg border border-border bg-background p-3">
+    <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-md', iconClassName)}>
+      {icon}
+    </span>
+    <div className="min-w-0">
+      <p className="text-xs text-text-secondary">{label}</p>
+      <p className={cn('text-2xl font-semibold tabular-nums', valueClassName ?? 'text-text-primary')}>{value}</p>
+    </div>
+  </div>
+)
+
+const JOB_STATUS_LABELS: Record<string, string> = {
+  QUEUED: 'Queued',
+  STAGED: 'Staged',
+  READY: 'Ready to import',
+  PROCESSING: 'Importing',
+  COMPLETED: 'Completed',
+  PARTIAL: 'Completed with issues',
+  FAILED: 'Failed',
+  EXPIRED: 'Expired',
 }
+
+const STEPS = [
+  { value: 1 as const, label: 'Upload' },
+  { value: 2 as const, label: 'Map columns' },
+  { value: 3 as const, label: 'Preview' },
+  { value: 4 as const, label: 'Import' },
+]
+
+const StepHeader = ({ step }: { step: 1 | 2 | 3 | 4 }) => (
+  <ol className="flex flex-wrap items-center gap-x-2 gap-y-3 text-sm" aria-label="Import steps">
+    {STEPS.map(({ value, label }, index) => {
+      const complete = value < step
+      const current = value === step
+      return (
+        <li
+          key={value}
+          className="flex items-center gap-2"
+          aria-current={current ? 'step' : undefined}
+        >
+          <span
+            className={cn(
+              'flex size-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold tabular-nums transition-colors duration-fast',
+              complete && 'border-transparent bg-approved-bg text-approved-text',
+              current && 'border-transparent bg-brand-600 text-text-inverse shadow-sm',
+              !complete && !current && 'border-border bg-background text-text-secondary',
+            )}
+            aria-hidden="true"
+          >
+            {complete ? <Check className="size-3.5" strokeWidth={2.5} /> : value}
+          </span>
+          <span className={cn('font-medium', current ? 'text-text-primary' : 'text-text-secondary')}>
+            <span className="sr-only">{complete ? 'Completed: ' : current ? 'Current: ' : ''}</span>
+            {label}
+          </span>
+          {index < STEPS.length - 1 ? (
+            <span
+              className={cn('hidden h-px w-6 sm:block', complete ? 'bg-approved-text/40' : 'bg-border')}
+              aria-hidden="true"
+            />
+          ) : null}
+        </li>
+      )
+    })}
+  </ol>
+)
 
 const MappingRow = ({
   definition,
   sheet,
   choice,
+  embeddedPhotoColumns,
   onChange,
 }: {
   definition: FieldDefinition
   sheet: UploadedSheet
   choice: MappingChoice
+  embeddedPhotoColumns: number[]
   onChange: (next: MappingChoice) => void
 }) => {
   const selectValue =
@@ -342,14 +424,14 @@ const MappingRow = ({
   const sample = choice.mode === 'column' ? sampleRow?.cells.find((cell) => cell.column === choice.columnIndex) : undefined
 
   return (
-    <tr className="border-t border-border align-top">
+    <tr className="border-t border-border align-top transition-colors duration-fast hover:bg-surface/60">
       <th scope="row" className="px-3 py-2 text-left font-medium text-text-primary">
         {definition.label}
         {definition.required ? <span className="ml-1 text-error" aria-hidden="true">*</span> : null}
       </th>
       <td className="px-3 py-2">
         <select
-          className="h-9 w-full rounded-lg border border-border bg-background px-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
+          className="h-9 w-full rounded-lg border border-border bg-background px-2 text-sm text-text-primary shadow-sm transition-colors duration-fast focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
           value={selectValue}
           onChange={(event) => {
             const value = event.target.value
@@ -368,6 +450,7 @@ const MappingRow = ({
             <option key={column.index} value={`column:${column.index}`}>
               {column.letter}
               {column.header ? ` · ${column.header}` : ''}
+              {embeddedPhotoColumns.includes(column.index) ? ' · embedded photos' : ''}
             </option>
           ))}
           {definition.constantAllowed ? <option value="constant">Constant / default</option> : null}
@@ -377,12 +460,26 @@ const MappingRow = ({
             Sample: {String(sample.value ?? sample.error ?? '')}
           </p>
         ) : null}
+        {definition.key === 'imageUrl' &&
+        embeddedPhotoColumns.length > 0 &&
+        (choice.mode !== 'column' || embeddedPhotoColumns.includes(choice.columnIndex)) ? (
+          <p
+            className={cn(
+              'mt-1 text-xs',
+              choice.mode === 'column' ? 'text-rejected-text' : 'text-text-secondary',
+            )}
+          >
+            {choice.mode === 'column'
+              ? 'This column contains embedded pictures, not URLs. Keep “Do not import”; the photos are attached automatically.'
+              : 'Embedded photos are attached to each row automatically. Keep this as “Do not import”.'}
+          </p>
+        ) : null}
       </td>
       <td className="px-3 py-2">
         {choice.mode === 'constant' ? (
           definition.constantType === 'boolean' ? (
             <select
-              className="h-9 w-full rounded-lg border border-border bg-background px-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
+              className="h-9 w-full rounded-lg border border-border bg-background px-2 text-sm text-text-primary shadow-sm transition-colors duration-fast focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
               value={choice.value}
               onChange={(event) => onChange({ mode: 'constant', value: event.target.value })}
               aria-label={`${sheet.name} ${definition.label} constant value`}
@@ -432,6 +529,7 @@ const MappingTable = ({
             definition={definition}
             sheet={sheet}
             choice={state.mappings[definition.key]}
+            embeddedPhotoColumns={state.embeddedPhotoColumns ?? []}
             onChange={(next) => onMappingChange(definition.key, next)}
           />
         ))}
@@ -543,16 +641,28 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
   const [rowOffset, setRowOffset] = useState(0)
   const [rowStatus, setRowStatus] = useState<ImportRowStatus | ''>('')
   const [jobId, setJobId] = useState<string | null>(resumedJobId)
+  const [extractedImages, setExtractedImages] = useState<PreparedImageUploadEntry[]>([])
+  const [isDraggingFile, setIsDraggingFile] = useState(false)
+  const [imageUpload, setImageUpload] = useState<{
+    total: number
+    done: number
+    uploaded: number
+    reused: number
+    failed: Array<{ fingerprint: string; code: string; message: string }>
+    stopped: boolean
+  } | null>(null)
   const [prepareState, setPrepareState] = useState<{
     status: 'idle' | 'preparing' | 'prepared'
     originalBytes?: number
     uploadBytes?: number
     removedEntries?: number
+    imageCount?: number
   }>({ status: 'idle' })
 
   const previewMutation = usePreviewInventoryWorkbookImport(jobId)
   const commitMutation = useCommitInventoryWorkbookImport(jobId)
   const retryMutation = useRetryInventoryWorkbookImport(jobId)
+  const imagesMutation = useUploadInventoryImportImages(jobId)
   const errorsMutation = useDownloadInventoryImportErrors()
   const jobQuery = useInventoryImportJob(jobId, step === 4)
   const rowsQuery = useInventoryImportRows(
@@ -589,6 +699,19 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
     [],
   )
 
+  const handleFileSelection = (candidate: File | null) => {
+    if (!candidate) {
+      return
+    }
+    if (!candidate.name.toLowerCase().endsWith('.xlsx')) {
+      setActionError('Choose an .xlsx workbook.')
+      return
+    }
+    setActionError(null)
+    setFile(candidate)
+    setPrepareState({ status: 'idle' })
+  }
+
   const handleUpload = async () => {
     if (!file) {
       setActionError('Choose an .xlsx workbook first.')
@@ -603,10 +726,87 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
         originalBytes: prepared.originalBytes,
         uploadBytes: prepared.uploadBytes,
         removedEntries: prepared.removedEntries,
+        imageCount: prepared.images.length,
       })
       const result = await uploadMutation.mutateAsync(prepared.file)
+      setExtractedImages(prepared.images)
+
+      // Upload the extracted photos in batches before the mapping step: the
+      // ledger dedupes, failures never block the import, and retry is
+      // available on the results step.
+      const imageState = {
+        total: prepared.images.length,
+        done: 0,
+        uploaded: 0,
+        reused: 0,
+        failed: [] as Array<{ fingerprint: string; code: string; message: string }>,
+        stopped: false,
+      }
+      setImageUpload(prepared.images.length > 0 ? { ...imageState } : null)
+      if (prepared.images.length > 0) {
+        const BATCH_SIZE = 10
+        let consecutiveFailures = 0
+        for (let offset = 0; offset < prepared.images.length; offset += BATCH_SIZE) {
+          const batch = prepared.images.slice(offset, offset + BATCH_SIZE)
+          try {
+            const batchResult = await imagesMutation.mutateAsync(batch)
+            imageState.uploaded += batchResult.uploaded
+            imageState.reused += batchResult.reused
+            for (const failure of batchResult.failed) {
+              imageState.failed.push({ fingerprint: failure.fingerprint, code: failure.error.code, message: failure.error.message })
+            }
+            imageState.done = offset + batch.length
+            consecutiveFailures = batchResult.failed.length === batch.length ? consecutiveFailures + 1 : 0
+            if (batchResult.failed.length === batch.length && consecutiveFailures >= 3) {
+              imageState.stopped = true
+              imageState.done = prepared.images.length
+              break
+            }
+          } catch (caught) {
+            // A whole-batch failure (route missing, auth expired, upload
+            // rejected) must be visible and retryable, not silently ignored.
+            const message = getErrorMessage(caught, {
+              context: 'create',
+              fallback: 'Photo upload failed for this batch.',
+            })
+            for (const entry of batch) {
+              imageState.failed.push({ fingerprint: entry.fingerprint, code: 'IMAGE_BATCH_FAILED', message })
+            }
+            consecutiveFailures += 1
+            imageState.done = offset + batch.length
+            if (consecutiveFailures >= 3) {
+              imageState.stopped = true
+              imageState.done = prepared.images.length
+              break
+            }
+          }
+          setImageUpload({ ...imageState })
+        }
+        setImageUpload({ ...imageState })
+      }
+
+      const embeddedBySheet = new Map<number, { columns: Set<number>; count: number }>()
+      for (const image of prepared.images) {
+        for (const assignment of image.assignments) {
+          const entry = embeddedBySheet.get(assignment.sheetIndex) ?? { columns: new Set<number>(), count: 0 }
+          entry.columns.add(assignment.columnIndex)
+          entry.count += 1
+          embeddedBySheet.set(assignment.sheetIndex, entry)
+        }
+      }
+
       const nextStates = Object.fromEntries(
-        result.sheets.map((sheet) => [sheet.index, makeSheetState(sheet, categories)]),
+        result.sheets.map((sheet) => {
+          const embedded = embeddedBySheet.get(sheet.index)
+          return [
+            sheet.index,
+            makeSheetState(
+              sheet,
+              categories,
+              embedded ? { columns: [...embedded.columns].sort((a, b) => a - b), count: embedded.count } : undefined,
+            ),
+          ]
+        }),
       ) as Record<number, SheetState>
       setUploadResult(result)
       setSheetStates(nextStates)
@@ -619,6 +819,7 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
       setStep(2)
     } catch (error) {
       setPrepareState({ status: 'idle' })
+      setImageUpload(null)
       setActionError(getErrorMessage(error, { context: 'create', fallback: 'Unable to prepare the workbook.' }))
     }
   }
@@ -642,6 +843,48 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
       setStep(3)
     } catch (caught) {
       setActionError(getErrorMessage(caught, { context: 'update', fallback: 'Unable to validate the workbook.' }))
+    }
+  }
+
+  const handleRetryImages = async () => {
+    if (!preview) {
+      return
+    }
+    const failedFingerprints = new Set(imageUpload?.failed.map((item) => item.fingerprint) ?? [])
+    const entries = extractedImages.filter((entry) => failedFingerprints.has(entry.fingerprint))
+    if (entries.length === 0) {
+      return
+    }
+    setActionError(null)
+    try {
+      let uploaded = 0
+      const remainingFailures: Array<{ fingerprint: string; code: string; message: string }> = []
+      const BATCH_SIZE = 10
+      for (let offset = 0; offset < entries.length; offset += BATCH_SIZE) {
+        const batch = entries.slice(offset, offset + BATCH_SIZE)
+        const result = await imagesMutation.mutateAsync(batch)
+        uploaded += result.uploaded + result.reused
+        for (const failure of result.failed) {
+          remainingFailures.push({ fingerprint: failure.fingerprint, code: failure.error.code, message: failure.error.message })
+        }
+      }
+      setImageUpload((current) =>
+        current
+          ? {
+              ...current,
+              uploaded: current.uploaded + uploaded,
+              failed: remainingFailures,
+              stopped: false,
+            }
+          : current,
+      )
+      const stillFailing = new Set(remainingFailures.map((item) => item.fingerprint))
+      setExtractedImages((current) =>
+        current.filter((entry) => !failedFingerprints.has(entry.fingerprint) || stillFailing.has(entry.fingerprint)),
+      )
+      await jobQuery.refetch()
+    } catch (caught) {
+      setActionError(getErrorMessage(caught, { context: 'update', fallback: 'Unable to retry the failed images.' }))
     }
   }
 
@@ -681,6 +924,8 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
     setRowOffset(0)
     setRowStatus('')
     setJobId(null)
+    setExtractedImages([])
+    setImageUpload(null)
     setPrepareState({ status: 'idle' })
     setSearchParams({})
     clearStoredWizardState()
@@ -690,6 +935,10 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
   const previewRows = rowsQuery.data?.rows ?? preview?.rows ?? []
   const previewRowTotal = rowsQuery.data?.total ?? preview?.rows.length ?? 0
   const terminal = job ? ['COMPLETED', 'PARTIAL', 'FAILED'].includes(job.status) : false
+  const imageUploadPercent =
+    imageUpload && imageUpload.total > 0 ? Math.round((imageUpload.done / imageUpload.total) * 100) : 0
+  const jobProgressPercent =
+    job && job.totalRows > 0 ? Math.min(100, Math.round((job.processedRows / job.totalRows) * 100)) : 0
 
   return (
     <div className="space-y-6">
@@ -708,39 +957,79 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
             <CardTitle>Upload an Excel workbook</CardTitle>
             <CardDescription>
               Import creates new products only. Existing SKUs are reported and skipped; nothing is updated.
-              Large workbooks are prepared locally: embedded photos are removed in the browser and only the
-              spreadsheet values are uploaded.
+              Large workbooks are prepared locally: embedded photos are extracted for upload while the workbook
+              values are uploaded separately.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <label htmlFor="workbook-import-file" className="block text-sm font-medium text-text-primary">
-                .xlsx file
-              </label>
-              <input
-                id="workbook-import-file"
-                type="file"
-                accept=".xlsx"
-                className="block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary file:mr-3 file:rounded-md file:border-0 file:bg-brand-600 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-text-inverse"
-                onChange={(event) => {
-                  setFile(event.target.files?.[0] ?? null)
-                  setPrepareState({ status: 'idle' })
+            <div className="space-y-3">
+              <label
+                htmlFor="workbook-import-file"
+                onDragOver={(event) => {
+                  event.preventDefault()
+                  setIsDraggingFile(true)
                 }}
-              />
-              <p className="text-xs text-text-secondary">
-                Maximum 10 MB uploaded, 25 sheets, 10,000 rows. Embedded photos are removed locally before upload;
-                formulas and error cells cannot be imported.
+                onDragLeave={() => setIsDraggingFile(false)}
+                onDrop={(event) => {
+                  event.preventDefault()
+                  setIsDraggingFile(false)
+                  handleFileSelection(event.dataTransfer.files?.[0] ?? null)
+                }}
+                className={cn(
+                  'group flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-background px-6 py-8 text-center transition-colors duration-fast hover:border-brand-600/60 hover:bg-surface focus-within:ring-2 focus-within:ring-brand-600 focus-within:ring-offset-2',
+                  isDraggingFile && 'border-brand-600 bg-brand-50',
+                  (uploadMutation.isPending || prepareState.status === 'preparing') && 'pointer-events-none opacity-60',
+                )}
+              >
+                <span className="flex size-11 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
+                  <FileSpreadsheet className="size-5" strokeWidth={1.75} aria-hidden="true" />
+                </span>
+                <span className="max-w-full break-all text-sm font-medium text-text-primary group-hover:underline group-hover:underline-offset-4">
+                  {file ? file.name : 'Choose an .xlsx workbook'}
+                </span>
+                <span className="text-xs text-text-secondary">
+                  {file ? `${formatBytes(file.size)} selected — drop another file to replace it` : 'Click to browse or drag and drop'}
+                </span>
+                <input
+                  id="workbook-import-file"
+                  type="file"
+                  accept=".xlsx"
+                  aria-describedby="workbook-import-help"
+                  className="sr-only"
+                  disabled={uploadMutation.isPending || prepareState.status === 'preparing'}
+                  onChange={(event) => handleFileSelection(event.target.files?.[0] ?? null)}
+                />
+              </label>
+              {file ? (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-text-secondary transition-colors duration-fast hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
+                  onClick={() => {
+                    setFile(null)
+                    setPrepareState({ status: 'idle' })
+                  }}
+                >
+                  <X className="size-3.5" strokeWidth={2} /> Remove file
+                </button>
+              ) : null}
+              <p id="workbook-import-help" className="text-xs leading-5 text-text-secondary">
+                Up to 10 MB uploaded, 25 sheets, 10,000 rows. Embedded photos are extracted and attached
+                automatically; formulas and error cells cannot be imported.
               </p>
-              <div aria-live="polite" className="text-xs text-text-secondary">
+              <div aria-live="polite" className="space-y-1 text-xs text-text-secondary">
                 {prepareState.status === 'preparing' ? (
                   <span className="flex items-center gap-2">
-                    <Loader2 className="size-3 animate-spin" /> Removing embedded images in your browser...
+                    <Loader2 className="size-3 animate-spin" aria-hidden="true" /> Preparing the workbook and
+                    extracting embedded photos…
                   </span>
                 ) : null}
                 {prepareState.status === 'prepared' && prepareState.originalBytes !== undefined ? (
                   <span>
                     Prepared locally: {formatBytes(prepareState.originalBytes)} → {formatBytes(prepareState.uploadBytes ?? 0)}
-                    {prepareState.removedEntries ? ` (${prepareState.removedEntries} embedded media entries removed)` : ''}
+                    {prepareState.removedEntries ? ` · ${prepareState.removedEntries} media entries stripped` : ''}
+                    {prepareState.imageCount
+                      ? ` · ${prepareState.imageCount} product photo${prepareState.imageCount === 1 ? '' : 's'} extracted`
+                      : ''}
                     . Only values are uploaded.
                   </span>
                 ) : null}
@@ -748,6 +1037,7 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
             </div>
             <Button
               type="button"
+              aria-busy={uploadMutation.isPending || prepareState.status === 'preparing'}
               onClick={() => void handleUpload()}
               disabled={uploadMutation.isPending || prepareState.status === 'preparing' || !file}
             >
@@ -795,7 +1085,20 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
                       </label>
                       {sheet.hidden ? <Badge variant="secondary">Hidden</Badge> : null}
                       <span className="text-xs text-text-secondary">{sheet.nonEmptyRowCount} non-empty rows</span>
+                      {(state.embeddedPhotoCount ?? 0) > 0 ? (
+                        <Badge variant="secondary">
+                          {state.embeddedPhotoCount} embedded photo{(state.embeddedPhotoCount ?? 0) === 1 ? '' : 's'}
+                        </Badge>
+                      ) : null}
                     </div>
+                    {(state.embeddedPhotoCount ?? 0) > 0 ? (
+                      <p className="mt-2 rounded-lg border border-border bg-surface p-2 text-xs text-text-secondary">
+                        This sheet contains {state.embeddedPhotoCount} embedded picture
+                        {(state.embeddedPhotoCount ?? 0) === 1 ? '' : 's'}. They are attached to the imported rows
+                        automatically, so the Photo column stays <strong>Do not import</strong> (it contains pictures,
+                        not URLs).
+                      </p>
+                    ) : null}
 
                     {state.included ? (
                       <div className="mt-4 grid gap-4 md:grid-cols-3">
@@ -819,7 +1122,7 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
                           </label>
                           <select
                             id={`category-mode-${sheet.index}`}
-                            className="h-9 w-full rounded-lg border border-border bg-background px-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
+                            className="h-9 w-full rounded-lg border border-border bg-background px-2 text-sm text-text-primary shadow-sm transition-colors duration-fast focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
                             value={state.categoryMode}
                             onChange={(event) =>
                               updateSheetState(sheet.index, {
@@ -839,7 +1142,7 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
                               </label>
                               <select
                                 id={`category-${sheet.index}`}
-                                className="h-9 w-full rounded-lg border border-border bg-background px-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
+                                className="h-9 w-full rounded-lg border border-border bg-background px-2 text-sm text-text-primary shadow-sm transition-colors duration-fast focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
                                 value={state.categoryId}
                                 onChange={(event) =>
                                   updateSheetState(sheet.index, { categoryId: event.target.value })
@@ -877,6 +1180,69 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
               <p className="text-sm text-text-secondary">
                 {includedCount} of {sheets.length} sheet{sheets.length === 1 ? '' : 's'} selected.
               </p>
+              {imageUpload && imageUpload.total > 0 ? (
+                <div
+                  aria-live="polite"
+                  className="rounded-lg border border-border bg-surface p-3 text-sm text-text-secondary"
+                >
+                  <div className="flex items-start gap-3">
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-brand-50 text-brand-700">
+                      <ImageIcon className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="flex flex-wrap items-baseline gap-x-2 font-medium text-text-primary">
+                        Product photos
+                        <span className="text-xs font-normal tabular-nums text-text-secondary">
+                          {imageUpload.done}/{imageUpload.total} processed
+                        </span>
+                      </p>
+                      <p className="mt-1 text-xs tabular-nums">
+                        {imageUpload.uploaded} uploaded
+                        {imageUpload.reused ? ` · ${imageUpload.reused} reused from an earlier import` : ''}
+                        {imageUpload.failed.length ? ` · ${imageUpload.failed.length} failed` : ''}
+                      </p>
+                      <div
+                        role="progressbar"
+                        aria-label="Photo upload progress"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={imageUploadPercent}
+                        className="mt-2 h-1.5 overflow-hidden rounded-full bg-border"
+                      >
+                        <div
+                          className={cn(
+                            'h-full rounded-full transition-[width] duration-normal motion-reduce:transition-none',
+                            imageUpload.failed.length > 0 ? 'bg-rejected-text' : 'bg-brand-600',
+                          )}
+                          style={{ width: `${imageUploadPercent}%` }}
+                        />
+                      </div>
+                      {imageUpload.done < imageUpload.total ? (
+                        <p className="mt-2 flex items-center gap-2 text-xs">
+                          <Loader2 className="size-3 animate-spin" aria-hidden="true" /> Uploading photos to
+                          WordPress…
+                        </p>
+                      ) : null}
+                      {imageUpload.failed.length > 0 && imageUpload.done >= imageUpload.total ? (
+                        <p className="mt-2 flex items-start gap-2 text-xs text-rejected-text">
+                          <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            {imageUpload.failed.length} photo{imageUpload.failed.length === 1 ? '' : 's'} could not
+                            be uploaded. The products will still be created without those photos; retry after the
+                            import once WordPress is reachable.
+                          </span>
+                        </p>
+                      ) : null}
+                      {imageUpload.stopped ? (
+                        <p className="mt-2 text-xs">
+                          Photo uploads were stopped after repeated failures. The import continues without those
+                          photos; you can retry them after the import.
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
             </CardContent>
           </Card>
 
@@ -885,7 +1251,9 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
               <CardTitle>Map columns</CardTitle>
               <CardDescription>
                 Map each product field to an Excel column or an explicit constant. SKU and Name must be mapped.
-                Price and Total Qty must be mapped or given a default.
+                Price and Total Qty must be mapped or given a default. Embedded photos are attached by row
+                automatically; their column is labelled <strong>embedded photos</strong> and Image URL should stay
+                <strong> Do not import</strong>.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
@@ -913,7 +1281,7 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
                         </label>
                         <select
                           id={`price-format-${sheet.index}`}
-                          className="h-9 w-full rounded-lg border border-border bg-background px-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
+                          className="h-9 w-full rounded-lg border border-border bg-background px-2 text-sm text-text-primary shadow-sm transition-colors duration-fast focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
                           value={state.priceFormat ?? 'plain'}
                           onChange={(event) =>
                             updateSheetState(sheet.index, {
@@ -937,7 +1305,7 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
                         </label>
                         <select
                           id={`name-fallback-${sheet.index}`}
-                          className="h-9 w-full rounded-lg border border-border bg-background px-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
+                          className="h-9 w-full rounded-lg border border-border bg-background px-2 text-sm text-text-primary shadow-sm transition-colors duration-fast focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
                           value={state.nameFallbackColumnIndex || 0}
                           onChange={(event) =>
                             updateSheetState(sheet.index, {
@@ -959,7 +1327,9 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
                       </div>
                     </div>
                     <details className="text-sm">
-                      <summary className="cursor-pointer text-text-secondary">Preview first rows</summary>
+                      <summary className="cursor-pointer rounded text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2">
+                        Preview first rows
+                      </summary>
                       <div className="mt-2">
                         <SampleTable sheet={sheet} />
                       </div>
@@ -974,7 +1344,12 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
             <Button type="button" variant="secondary" onClick={() => setStep(1)}>
               <ArrowLeft className="size-4" /> Back
             </Button>
-            <Button type="button" onClick={() => void handlePreview()} disabled={previewMutation.isPending || includedCount === 0}>
+            <Button
+              type="button"
+              aria-busy={previewMutation.isPending}
+              onClick={() => void handlePreview()}
+              disabled={previewMutation.isPending || includedCount === 0}
+            >
               {previewMutation.isPending ? <Loader2 className="size-4 animate-spin" /> : <ArrowRight className="size-4" />}
               {previewMutation.isPending ? 'Validating...' : 'Validate and preview'}
             </Button>
@@ -993,28 +1368,52 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="rounded-lg border border-border p-3">
-                  <p className="text-xs text-text-secondary">Create</p>
-                  <p className="text-2xl font-semibold text-approved-text">{preview.summary.create}</p>
-                </div>
-                <div className="rounded-lg border border-border p-3">
-                  <p className="text-xs text-text-secondary">Skip duplicate SKUs</p>
-                  <p className="text-2xl font-semibold text-text-primary">{preview.summary.duplicate}</p>
-                </div>
-                <div className="rounded-lg border border-border p-3">
-                  <p className="text-xs text-text-secondary">Invalid</p>
-                  <p className="text-2xl font-semibold text-rejected-text">{preview.summary.invalid}</p>
-                </div>
-                <div className="rounded-lg border border-border p-3">
-                  <p className="text-xs text-text-secondary">Ignored</p>
-                  <p className="text-2xl font-semibold text-text-secondary">{preview.summary.skipped}</p>
-                </div>
+                <StatTile
+                  label="Create"
+                  value={preview.summary.create}
+                  icon={<CheckCircle2 className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                  iconClassName="bg-approved-bg text-approved-text"
+                  valueClassName="text-approved-text"
+                />
+                <StatTile
+                  label="Skip duplicate SKUs"
+                  value={preview.summary.duplicate}
+                  icon={<Copy className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                  iconClassName="border border-border bg-surface-raised text-text-secondary"
+                />
+                <StatTile
+                  label="Invalid"
+                  value={preview.summary.invalid}
+                  icon={<AlertCircle className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                  iconClassName="bg-rejected-bg text-rejected-text"
+                  valueClassName="text-rejected-text"
+                />
+                <StatTile
+                  label="Ignored"
+                  value={preview.summary.skipped}
+                  icon={<SkipForward className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+                  iconClassName="border border-border bg-surface-raised text-text-secondary"
+                  valueClassName="text-text-secondary"
+                />
               </div>
 
               <p className="text-sm text-text-secondary">
                 WordPress product sync is <strong>{preview.syncEnabled ? 'enabled' : 'disabled'}</strong> for this
                 import. Categories are created locally only; no remote category is created.
               </p>
+
+              {preview.images && preview.images.total > 0 ? (
+                <p className="text-sm text-text-secondary">
+                  Product photos: <strong>{preview.images.uploaded}</strong> ready on rows
+                  {preview.images.failed > 0 ? (
+                    <>
+                      {' '}· <strong className="text-rejected-text">{preview.images.failed} failed to upload</strong> (those products
+                      will be created without a photo; retry after the import)
+                    </>
+                  ) : null}
+                  .
+                </p>
+              ) : null}
 
               {preview.summary.invalid > 0 ? (
                 <label className="flex items-start gap-2 rounded-lg border border-border p-3 text-sm text-text-primary">
@@ -1028,7 +1427,7 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
 
               <div className="flex flex-wrap items-center gap-2">
                 <select
-                  className="h-9 rounded-lg border border-border bg-background px-2 text-sm"
+                  className="h-9 rounded-lg border border-border bg-background px-2 text-sm shadow-sm transition-colors duration-fast focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
                   value={rowStatus}
                   onChange={(event) => {
                     setRowStatus(event.target.value as ImportRowStatus | '')
@@ -1101,6 +1500,7 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
                 </div>
                 <Button
                   type="button"
+                  aria-busy={commitMutation.isPending}
                   onClick={() => void handleCommit()}
                   disabled={commitMutation.isPending || preview.summary.create === 0}
                 >
@@ -1127,30 +1527,87 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div aria-live="polite" className="rounded-lg border border-border p-4">
-              <p className="text-sm text-text-secondary">Status</p>
-              <p className="text-xl font-semibold text-text-primary">
-                {jobQuery.isLoading ? 'Loading...' : job?.status ?? 'Unknown'}
-              </p>
-              {job ? (
-                <div className="mt-3 grid gap-2 text-sm sm:grid-cols-4">
-                  <span>Created: <strong>{job.rowCounts.created}</strong></span>
-                  <span>Duplicates: <strong>{job.rowCounts.duplicate}</strong></span>
-                  <span>Invalid: <strong>{job.rowCounts.invalid}</strong></span>
-                  <span>Failed: <strong>{job.rowCounts.failed}</strong></span>
+            <div
+              aria-live="polite"
+              className={cn(
+                'rounded-xl border p-4',
+                job?.status === 'COMPLETED' && 'border-approved-text/30 bg-approved-bg',
+                job && ['PARTIAL', 'FAILED'].includes(job.status) && 'border-rejected-text/30 bg-rejected-bg',
+                !job || !['COMPLETED', 'PARTIAL', 'FAILED'].includes(job.status) && 'border-border bg-background',
+              )}
+            >
+              <div className="flex items-start gap-3">
+                <span
+                  className={cn(
+                    'flex size-9 shrink-0 items-center justify-center rounded-lg',
+                    job?.status === 'COMPLETED' && 'bg-approved-text/10 text-approved-text',
+                    job && ['PARTIAL', 'FAILED'].includes(job.status) && 'bg-rejected-text/10 text-rejected-text',
+                    (!job || !['COMPLETED', 'PARTIAL', 'FAILED'].includes(job.status)) && 'border border-border bg-surface-raised text-text-secondary',
+                  )}
+                  aria-hidden="true"
+                >
+                  {job?.status === 'COMPLETED' ? (
+                    <CheckCircle2 className="size-4.5" strokeWidth={1.75} />
+                  ) : job && ['PARTIAL', 'FAILED'].includes(job.status) ? (
+                    <AlertCircle className="size-4.5" strokeWidth={1.75} />
+                  ) : job?.status === 'PROCESSING' ? (
+                    <Loader2 className="size-4.5 animate-spin" />
+                  ) : (
+                    <Clock className="size-4.5" strokeWidth={1.75} />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium uppercase tracking-wide text-text-secondary">Import status</p>
+                  <p className="mt-0.5 text-xl font-semibold tabular-nums text-text-primary">
+                    {jobQuery.isLoading ? 'Loading…' : job ? (JOB_STATUS_LABELS[job.status] ?? job.status) : 'Unknown'}
+                  </p>
+                  {job?.status === 'PROCESSING' ? (
+                    <div className="mt-3">
+                      <div
+                        role="progressbar"
+                        aria-label="Import progress"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={jobProgressPercent}
+                        className="h-1.5 overflow-hidden rounded-full bg-border"
+                      >
+                        <div
+                          className="h-full rounded-full bg-brand-600 transition-[width] duration-normal motion-reduce:transition-none"
+                          style={{ width: `${jobProgressPercent}%` }}
+                        />
+                      </div>
+                      <p className="mt-2 flex items-center gap-2 text-xs text-text-secondary">
+                        <Loader2 className="size-3 animate-spin" aria-hidden="true" /> Importing rows…
+                        <span className="tabular-nums">
+                          {job.processedRows}/{job.totalRows}
+                        </span>
+                      </p>
+                    </div>
+                  ) : null}
+                  {job ? (
+                    <div className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+                      {[
+                        { label: 'Created', value: job.rowCounts.created },
+                        { label: 'Duplicates', value: job.rowCounts.duplicate },
+                        { label: 'Invalid', value: job.rowCounts.invalid },
+                        { label: 'Failed', value: job.rowCounts.failed },
+                      ].map((item) => (
+                        <span key={item.label} className="rounded-md bg-background/60 px-2 py-1.5">
+                          <span className="text-text-secondary">{item.label}: </span>
+                          <strong className="tabular-nums text-text-primary">{item.value}</strong>
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
-              ) : null}
-              {job?.status === 'PROCESSING' ? (
-                <p className="mt-2 flex items-center gap-2 text-sm text-text-secondary">
-                  <RefreshCw className="size-4 animate-spin" /> Importing rows...
-                </p>
-              ) : null}
+              </div>
             </div>
 
             {job && job.errorCount > 0 ? (
               <Button
                 type="button"
                 variant="secondary"
+                aria-busy={errorsMutation.isPending}
                 onClick={() => void errorsMutation.mutateAsync(job.id)}
                 disabled={errorsMutation.isPending}
               >
@@ -1160,9 +1617,25 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
 
             <div className="flex flex-wrap gap-2">
               {job && (job.status === 'PARTIAL' || job.status === 'FAILED') ? (
-                <Button type="button" onClick={() => void handleRetry()} disabled={retryMutation.isPending}>
+                <Button
+                  type="button"
+                  aria-busy={retryMutation.isPending}
+                  onClick={() => void handleRetry()}
+                  disabled={retryMutation.isPending}
+                >
                   {retryMutation.isPending ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
                   Retry failed rows
+                </Button>
+              ) : null}
+              {terminal && imageUpload && imageUpload.failed.length > 0 ? (
+                <Button
+                  type="button"
+                  aria-busy={imagesMutation.isPending}
+                  onClick={() => void handleRetryImages()}
+                  disabled={imagesMutation.isPending}
+                >
+                  {imagesMutation.isPending ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+                  Retry {imageUpload.failed.length} failed photo{imageUpload.failed.length === 1 ? '' : 's'}
                 </Button>
               ) : null}
               <Button

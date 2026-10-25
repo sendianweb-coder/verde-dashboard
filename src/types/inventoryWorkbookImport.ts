@@ -97,6 +97,14 @@ export interface ImportRowPreview {
   errors: ImportRowError[]
   productId?: string
   payload?: Record<string, unknown>
+  imageStatus?: 'UPLOADED' | 'FAILED'
+  imageUrl?: string
+}
+
+export interface ImportImageCounts {
+  total: number
+  uploaded: number
+  failed: number
 }
 
 export interface ImportPreviewSummary {
@@ -114,8 +122,26 @@ export interface ImportPreviewSummary {
     skipped: number
     total: number
   }
+  images?: ImportImageCounts
   syncEnabled: boolean
   rows: ImportRowPreview[]
+}
+
+export interface UploadImportImagesResult {
+  uploaded: number
+  reused: number
+  failed: Array<{ fingerprint: string; error: ImportRowError }>
+  appliedToRows: number
+  ignoredAssignments: number
+  unknownAssignments: number
+}
+
+export interface ImportImageUploadEntry {
+  fingerprint: string
+  fileName: string
+  compressedSha256: string
+  assignments: Array<{ sheetIndex: number; rowIndex: number; columnIndex?: number }>
+  file: File
 }
 
 export interface ImportRowCounts {

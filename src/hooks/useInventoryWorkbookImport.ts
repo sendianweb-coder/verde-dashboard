@@ -8,12 +8,14 @@ import {
   getInventoryImportRows,
   previewInventoryWorkbookImport,
   retryInventoryWorkbookImport,
+  uploadInventoryImportImages,
   uploadInventoryWorkbookImport,
 } from '@/api/inventoryWorkbookImport.api'
 import { categoriesQueryKeys } from '@/hooks/useCategories'
 import { inventoryWorkbookQueryKeys } from '@/hooks/useInventoryWorkbook'
 import { productsQueryKeys } from '@/hooks/useProducts'
 import type {
+  ImportImageUploadEntry,
   ImportJobStatus,
   ImportPreviewRequest,
   ImportRowsQuery,
@@ -75,6 +77,13 @@ export function useInventoryImportRows(jobId: string | null, params: ImportRowsQ
 export function useUploadInventoryWorkbookImport() {
   return useMutation({
     mutationFn: (file: File) => uploadInventoryWorkbookImport(file),
+    retry: false,
+  })
+}
+
+export function useUploadInventoryImportImages(jobId: string | null) {
+  return useMutation({
+    mutationFn: (entries: ImportImageUploadEntry[]) => uploadInventoryImportImages(jobId as string, entries),
     retry: false,
   })
 }
