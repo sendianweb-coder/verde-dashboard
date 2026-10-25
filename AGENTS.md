@@ -104,12 +104,11 @@ src/
 - Invalidate TanStack Query caches in hooks, not in components.
 
 ## Code Analysis
-- Use **code-review-graph** MCP as the default for architecture, debugging, dependency, and change-impact analysis.
-- Always start with `get_minimal_context(task="...")` to reduce token usage.
-- Use `detail_level="minimal"` on all queries; only expand to `detail_level="standard"` for specific high-risk items.
-- For debugging: prefer targeted `query_graph_tool` (callers/callees), `get_flow_tool` (execution paths), `traverse_graph_tool` over broad scans.
-- For reviews: use `detect_changes_tool(detail_level="minimal")`, then expand only on risky functions/flows.
-- For architecture: use `get_architecture_overview_tool(detail_level="minimal")` and `list_flows_tool(detail_level="minimal")`.
+- Follow the workspace-root `AGENTS.md`: code-review-graph MCP is the default code explorer for architecture, debugging, dependencies, and change impact. Pass this project's absolute path as `repo_root`.
+- Start with `get_minimal_context(task="...")`; use minimal detail and expand only for specific high-risk items.
+- For debugging, use targeted `query_graph`, `get_flow`, or `traverse_graph`; for reviews, start with `detect_changes` then inspect risky areas; for architecture, use `get_architecture_overview` and `list_flows`.
+- The graph supports structural/symbol exploration, callers and dependencies, impact/risk, execution flows, architecture summaries, communities, and optional semantic embeddings.
+- Treat graph results as navigation aids: verify relevant source and checks. If MCP is unavailable or stale, fall back to source search and refresh with `code-review-graph update --repo <frontend-path>`; use `build` when no graph exists or a full rebuild is needed.
 
 ## Deployment Constraints
 - Production is Hostinger/LiteSpeed static hosting for `app.verde-qatar.com`.

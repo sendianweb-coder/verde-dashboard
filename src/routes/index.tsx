@@ -30,7 +30,7 @@ import { StoreKeeperProjectsPage } from '@/pages/store-keeper/ProjectsPage'
 import { StoreKeeperRequestDetailPage } from '@/pages/store-keeper/RequestDetailPage'
 import { StoreKeeperRequestsPage } from '@/pages/store-keeper/RequestsPage'
 
-import { AppShellErrorBoundaryRoute, LazyInventoryGridRoute } from './LazyRoutes'
+import { AppShellErrorBoundaryRoute, LazyInventoryGridRoute, LazyInventoryImportRoute } from './LazyRoutes'
 import { ProtectedRoute } from './ProtectedRoute'
 import { AccountsChartOfAccountsPage } from '@/pages/accounts/ChartOfAccountsPage'
 import { AccountsGeneralLedgerPage } from '@/pages/accounts/GeneralLedgerPage'
@@ -87,6 +87,7 @@ export const router = createBrowserRouter([
               { path: '/admin/users/:id', element: <AdminUserDetailPage /> },
               { path: '/admin/products', element: <AdminProductsPage /> },
               { path: '/admin/inventory-grid', element: <LazyInventoryGridRoute /> },
+              { path: '/admin/inventory-import', element: <LazyInventoryImportRoute /> },
               { path: '/admin/products/:id', element: <AdminProductDetailPage /> },
               { path: '/admin/projects', element: <AdminProjectsPage /> },
               { path: '/admin/projects/:id', element: <AdminProjectDetailPage /> },
