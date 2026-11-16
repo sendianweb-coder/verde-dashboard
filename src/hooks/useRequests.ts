@@ -26,6 +26,8 @@ import type {
 } from '@/types/request'
 import { productsQueryKeys } from './useProducts'
 
+const PROJECT_HUB_QUERY_KEY = ['projects'] as const
+
 const REQUESTS_LIST_STALE_TIME = 60_000
 const REQUESTS_DETAIL_STALE_TIME = 30_000
 const ADMIN_REQUEST_QUEUE_QUERY_KEY = ['admin', 'requests', 'queue'] as const
@@ -73,6 +75,7 @@ export function useCreateRequest() {
       void queryClient.invalidateQueries({ queryKey: requestsQueryKeys.all })
       void queryClient.invalidateQueries({ queryKey: ADMIN_REQUEST_QUEUE_QUERY_KEY })
       void queryClient.invalidateQueries({ queryKey: productsQueryKeys.all })
+      void queryClient.invalidateQueries({ queryKey: PROJECT_HUB_QUERY_KEY })
     },
   })
 }
@@ -113,6 +116,7 @@ function useRequestActionMutation(
       void queryClient.invalidateQueries({ queryKey: requestsQueryKeys.detail(variables.id) })
       void queryClient.invalidateQueries({ queryKey: ADMIN_REQUEST_QUEUE_QUERY_KEY })
       void queryClient.invalidateQueries({ queryKey: productsQueryKeys.all })
+      void queryClient.invalidateQueries({ queryKey: PROJECT_HUB_QUERY_KEY })
     },
   })
 }
@@ -151,6 +155,7 @@ export function useCancelRequest() {
       void queryClient.invalidateQueries({ queryKey: requestsQueryKeys.all })
       void queryClient.invalidateQueries({ queryKey: requestsQueryKeys.detail(variables.id) })
       void queryClient.invalidateQueries({ queryKey: ADMIN_REQUEST_QUEUE_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: PROJECT_HUB_QUERY_KEY })
     },
   })
 }
@@ -170,6 +175,7 @@ export function useAdjustRequestItems() {
       void queryClient.invalidateQueries({ queryKey: requestsQueryKeys.detail(variables.id) })
       void queryClient.invalidateQueries({ queryKey: ADMIN_REQUEST_QUEUE_QUERY_KEY })
       void queryClient.invalidateQueries({ queryKey: productsQueryKeys.all })
+      void queryClient.invalidateQueries({ queryKey: PROJECT_HUB_QUERY_KEY })
     },
   })
 }

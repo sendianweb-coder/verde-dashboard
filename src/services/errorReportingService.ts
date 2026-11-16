@@ -1,4 +1,5 @@
 import { useAuthStore } from '@/store/authStore'
+import { getRuntimePreferences, sanitiseDiagnosticText } from '@/lib/runtimePreferences'
 import type { FrontendRuntimeErrorReport, ReportFrontendErrorInput } from '@/types/frontendError'
 
 const FRONTEND_ERROR_STORAGE_KEY = 'verde-frontend-error-reports'
@@ -45,7 +46,7 @@ function getCurrentRoute() {
     return 'server-render'
   }
 
-  return `${window.location.pathname}${window.location.search}${window.location.hash}`
+  return window.location.pathname
 }
 
 function getUserAgent() {
@@ -65,7 +66,7 @@ function sanitizeStack(stack: string | undefined) {
     return undefined
   }
 
-  return stack.slice(0, 8_000)
+  return sanitiseDiagnosticText(stack).slice(0, 8_000)
 }
 
 function persistReportLocally(report: FrontendRuntimeErrorReport) {
@@ -83,7 +84,7 @@ function persistReportLocally(report: FrontendRuntimeErrorReport) {
 }
 
 function sendReportToEndpoint(report: FrontendRuntimeErrorReport) {
-  const endpoint = import.meta.env.VITE_FRONTEND_ERROR_ENDPOINT as string | undefined
+  const endpoint = getRuntimePreferences()?.errorEndpoint
 
   if (!endpoint || typeof window === 'undefined') {
     return
@@ -93,8 +94,7 @@ function sendReportToEndpoint(report: FrontendRuntimeErrorReport) {
 
   try {
     if (navigator.sendBeacon) {
-      navigator.sendBeacon(endpoint, new Blob([body], { type: 'application/json' }))
-      return
+      if (navigator.sendBeacon(endpoint, new Blob([body], { type: 'application/json' }))) return
     }
 
     void fetch(endpoint, {
@@ -102,8 +102,8 @@ function sendReportToEndpoint(report: FrontendRuntimeErrorReport) {
       headers: { 'Content-Type': 'application/json' },
       body,
       keepalive: true,
-      credentials: 'include',
-    })
+      credentials: 'omit',
+    }).catch(() => undefined)
   } catch {
     // Reporting must never crash the app or fallback UI.
   }
@@ -117,13 +117,12 @@ export function buildFrontendErrorReport({ error, source, componentStack }: Repo
   return {
     id: createErrorId(),
     timestamp: new Date().toISOString(),
-    message: normalizedError.message,
+    message: sanitiseDiagnosticText(normalizedError.message).slice(0, 2000),
     name: normalizedError.name,
     stack: sanitizeStack(normalizedError.stack),
     componentStack: sanitizeStack(componentStack),
     route,
     userAgent: getUserAgent(),
-    userId: authState.user?.id,
     userRole: authState.user?.role,
     appVersion: getAppVersion(),
     source,

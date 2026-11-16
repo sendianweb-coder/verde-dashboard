@@ -12,7 +12,7 @@ import {
   uploadInventoryWorkbookImage,
 } from '@/api/inventoryWorkbook.api'
 import { categoriesQueryKeys } from '@/hooks/useCategories'
-import { productsQueryKeys } from '@/hooks/useProducts'
+import { invalidateProductAndWorkbookCaches } from '@/lib/queryInvalidation'
 import type {
   ArchiveInventoryWorkbookRowPayload,
   CreateInventoryGridProductPayload,
@@ -35,14 +35,15 @@ export function useInventoryWorkbook(category?: string) {
     queryFn: () => getInventoryWorkbook(category ? { category } : { categories: 'all' }),
     enabled: category === undefined || Boolean(category),
     staleTime: INVENTORY_WORKBOOK_STALE_TIME,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
 }
 
 const markInventoryCachesStale = (queryClient: ReturnType<typeof useQueryClient>) => {
   void Promise.all([
-    queryClient.invalidateQueries({ queryKey: inventoryWorkbookQueryKeys.all, refetchType: 'none' }),
-    queryClient.invalidateQueries({ queryKey: productsQueryKeys.all, refetchType: 'none' }),
-    queryClient.invalidateQueries({ queryKey: categoriesQueryKeys.all, refetchType: 'none' }),
+    invalidateProductAndWorkbookCaches(queryClient),
+    queryClient.invalidateQueries({ queryKey: categoriesQueryKeys.all }),
   ])
 }
 
@@ -105,9 +106,7 @@ export function useSaveInventoryWorkbook() {
 
   return useMutation({
     mutationFn: saveInventoryWorkbook,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: inventoryWorkbookQueryKeys.all })
-    },
+    onSuccess: () => markInventoryCachesStale(queryClient),
   })
 }
 
@@ -128,8 +127,6 @@ export function useSaveInventoryWorkbookChanges() {
       return failureCount < 2
     },
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 5000),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: inventoryWorkbookQueryKeys.all })
-    },
+    onSuccess: () => markInventoryCachesStale(queryClient),
   })
 }

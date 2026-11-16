@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Outlet } from 'react-router-dom'
 
 import { FrontendErrorListeners } from '@/components/shared/FrontendErrorListeners'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { useSSE } from '@/hooks/useSSE'
+import { useRuntimeSettings } from '@/hooks/useSettings'
+import { setRuntimePreferences } from '@/lib/runtimePreferences'
 import { useAuthStore } from '@/store/authStore'
 
 import { Sidebar } from './Sidebar'
@@ -12,10 +14,13 @@ import { Topbar } from './Topbar'
 export function AppShell() {
   const role = useAuthStore((state) => state.user?.role)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
-  const sseEnabled = import.meta.env.VITE_ENABLE_SSE === 'true'
+  const runtime = useRuntimeSettings()
+  const sseEnabled = runtime.data?.general.liveUpdates === true
+  useEffect(() => {
+    setRuntimePreferences(runtime.data)
+    return () => setRuntimePreferences(undefined)
+  }, [runtime.data])
 
-  // SSE is intentionally paused for now due to backend CORS/network constraints.
-  // Re-enable by setting VITE_ENABLE_SSE=true after backend event stream is stable.
   useSSE(sseEnabled && (role === 'ADMIN' || role === 'STORE_KEEPER'))
 
   return (
@@ -33,6 +38,7 @@ export function AppShell() {
       <div className="flex min-h-screen flex-1 flex-col">
         <Topbar onOpenMobileNav={() => setMobileNavOpen(true)} />
         <main className="flex-1 bg-page p-4 lg:p-6">
+          {runtime.isError ? <p role="status" className="mb-4 rounded-lg border border-warning bg-pending-bg p-3 text-sm">App preferences could not be refreshed. Previously loaded preferences remain in use; new sessions use safe disabled defaults until they load.</p> : null}
           <Outlet />
         </main>
       </div>

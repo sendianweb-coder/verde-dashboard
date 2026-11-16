@@ -18,6 +18,7 @@ import {
 } from '@/hooks/useAccounts'
 import { formatDecimal, isValidAmount, decimalsEqual } from '@/lib/accountsDecimal'
 import { getErrorMessage } from '@/lib/errors'
+import { useRuntimeSettings } from '@/hooks/useSettings'
 import type { Payment } from '@/types/accounts'
 import { AccountsQueryState } from './components/AccountsQueryState'
 import { ConfirmDialog } from './components/ConfirmDialog'
@@ -30,6 +31,7 @@ export function AccountsInvoiceDetailPage() {
   const { id } = useParams<{ id: string }>()
   const { canManage } = useAccountsAccess()
   const invoiceQuery = useInvoice(id)
+  const runtime = useRuntimeSettings()
   const accounts = useAccounts(undefined, canManage)
 
   const issueInvoice = useIssueInvoice()
@@ -120,7 +122,8 @@ export function AccountsInvoiceDetailPage() {
   if (!invoice) return null
 
   const payments = invoice.payments ?? []
-  const canIssue = canManage && invoice.status === 'DRAFT'
+  const currencyMatchesLedger = invoice.currency === runtime.data?.ledgerCurrency
+  const canIssue = canManage && invoice.status === 'DRAFT' && currencyMatchesLedger
   // The API rejects voiding invoices that already received payments.
   const canVoid =
     canManage &&
@@ -155,6 +158,7 @@ export function AccountsInvoiceDetailPage() {
         }
       />
 
+      {!currencyMatchesLedger && invoice.status === 'DRAFT' ? <p role="status" className="mb-4 rounded-lg border border-warning bg-pending-bg p-3 text-sm">This {invoice.currency} draft cannot be issued into the {runtime.data?.ledgerCurrency} ledger. Currency conversion is not supported. Create a new draft using the ledger currency.</p> : null}
       <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
         <Card>
           <CardHeader><CardTitle>Invoice lines</CardTitle></CardHeader>

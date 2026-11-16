@@ -1,7 +1,8 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Eye, EyeOff, KeyRound, Menu, Search, User } from 'lucide-react'
+import { Eye, EyeOff, KeyRound, Menu, Search, Settings, User } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
+import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { DialogFormActions } from '@/components/shared/DialogFormActions'
@@ -28,6 +29,7 @@ interface TopbarProps {
 
 export function Topbar({ onOpenMobileNav }: TopbarProps) {
   const user = useAuthStore((state) => state.user)
+  const navigate = useNavigate()
   const logoutMutation = useLogout()
   const changePasswordMutation = useChangePassword()
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false)
@@ -135,6 +137,12 @@ export function Topbar({ onOpenMobileNav }: TopbarProps) {
                 <p className="text-xs text-text-secondary">{user?.role ?? 'GUEST'}</p>
               </div>
               <DropdownMenuSeparator />
+              {user?.role === 'ADMIN' ? (
+                <DropdownMenuItem className="cursor-pointer text-text-primary" onSelect={() => navigate('/admin/settings/general')}>
+                  <Settings className="h-4 w-4 text-text-secondary" />
+                  Settings
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem className="cursor-pointer text-text-primary">
                 <User className="h-4 w-4 text-text-secondary" />
                 My Profile

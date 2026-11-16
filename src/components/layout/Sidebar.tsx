@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { NAV_ITEMS } from '@/lib/constants'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/store/authStore'
+import { useRuntimeSettings } from '@/hooks/useSettings'
 
 interface SidebarProps {
   mobile?: boolean
@@ -13,7 +14,8 @@ export function Sidebar({ mobile = false, onNavigate }: SidebarProps) {
   const location = useLocation()
   const role = useAuthStore((state) => state.user?.role)
   const user = useAuthStore((state) => state.user)
-  const navItems = role ? NAV_ITEMS[role] : []
+  const runtime = useRuntimeSettings()
+  const navItems = (role ? NAV_ITEMS[role] : []).filter((item) => !item.path.startsWith('/accounts') || runtime.data?.accountingEnabled === true)
 
   return (
     <aside

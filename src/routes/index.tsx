@@ -1,5 +1,6 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom'
 
+import { SettingsPage } from '@/pages/admin/settings/SettingsPage'
 import { AdminAuditLogPage } from '@/pages/admin/AuditLogPage'
 import { AdminDashboardPage } from '@/pages/admin/DashboardPage'
 import { AdminNewRequestPage } from '@/pages/admin/NewRequestPage'
@@ -18,6 +19,8 @@ import { EmployeeNewRequestPage } from '@/pages/employee/NewRequestPage'
 import { EmployeeProjectDetailPage } from '@/pages/employee/ProjectDetailPage'
 import { EmployeeProjectsPage } from '@/pages/employee/ProjectsPage'
 import { EmployeeRequestDetailPage } from '@/pages/employee/RequestDetailPage'
+import { AccountantProjectDetailPage } from '@/pages/accountant/ProjectDetailPage'
+import { AccountantProjectsPage } from '@/pages/accountant/ProjectsPage'
 import { EmployeeRequestsPage } from '@/pages/employee/RequestsPage'
 import { LoginPage } from '@/pages/auth/LoginPage'
 import { RouteErrorFallback } from '@/components/shared/RouteErrorFallback'
@@ -96,6 +99,8 @@ export const router = createBrowserRouter([
               { path: '/admin/requests/:id', element: <AdminRequestDetailPage /> },
               { path: '/admin/orders', element: <AdminOrdersPage /> },
               { path: '/admin/audit', element: <AdminAuditLogPage /> },
+              { path: '/admin/settings', element: <Navigate to="/admin/settings/general" replace /> },
+              { path: '/admin/settings/:section', element: <SettingsPage /> },
             ],
           },
           {
@@ -125,6 +130,15 @@ export const router = createBrowserRouter([
               { path: '/employee/requests', element: <EmployeeRequestsPage /> },
               { path: '/employee/requests/:id', element: <EmployeeRequestDetailPage /> },
               { path: '/employee/orders', element: <EmployeeOrdersPage /> },
+            ],
+          },
+          {
+            // Read-only project workspace for ACCOUNTANT; the API enforces the boundaries.
+            element: <ProtectedRoute allowRoles={['ACCOUNTANT']} />,
+            errorElement: <RouteErrorFallback />,
+            children: [
+              { path: '/accountant/projects', element: <AccountantProjectsPage /> },
+              { path: '/accountant/projects/:id', element: <AccountantProjectDetailPage /> },
             ],
           },
         ],

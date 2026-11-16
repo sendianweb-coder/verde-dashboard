@@ -8,7 +8,9 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test:accounts": "node src/lib/accountsDecimal.test.ts"
+    "test:accounts": "node src/lib/accountsDecimal.test.ts",
+    "test:settings": "node src/lib/settings.test.mjs",
+    "test:projects": "node src/lib/projectHub.test.mjs && node src/lib/projectHubCache.test.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

@@ -54,9 +54,9 @@ export const accountsQueryKeys = {
 
 /** Invalidate every derived accounting view after a financial mutation. */
 function invalidateAccountsData(queryClient: ReturnType<typeof useQueryClient>) {
-  return Promise.all([
-    queryClient.invalidateQueries({ queryKey: ['accounts'] }),
-  ])
+  void queryClient.invalidateQueries({ queryKey: ['accounts'] })
+  // Project hub finance views mirror invoice/payment balances.
+  void queryClient.invalidateQueries({ queryKey: ['projects', 'detail'] })
 }
 
 // --- Chart of Accounts ---

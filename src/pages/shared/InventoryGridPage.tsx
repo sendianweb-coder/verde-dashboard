@@ -1,4 +1,5 @@
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core'
+import { useQueryClient } from '@tanstack/react-query'
 import enUS from '@univerjs/preset-sheets-core/locales/en-US'
 import { createUniver, LocaleType } from '@univerjs/presets'
 import type { IWorkbookData } from '@univerjs/presets'
@@ -10,6 +11,7 @@ import { toast } from 'sonner'
 import '@univerjs/preset-sheets-core/lib/index.css'
 import './inventoryGrid.css'
 
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { ImageUrlEditorDialog, type ImageUrlEditorTarget, type InventoryImageEditorTarget } from '@/components/shared/inventory/ImageUrlEditorDialog'
 import { DialogFormActions } from '@/components/shared/DialogFormActions'
 import { FormField } from '@/components/shared/FormField'
@@ -17,16 +19,21 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { getInventoryWorkbook } from '@/api/inventoryWorkbook.api'
 import {
   useArchiveInventoryWorkbookRow,
   useCreateInventoryGridCategory,
   useCreateInventoryGridProduct,
   useInventoryWorkbook,
+  inventoryWorkbookQueryKeys,
   useSaveInventoryWorkbookChanges,
   useUploadStagedInventoryImage,
   useUploadInventoryWorkbookImage,
 } from '@/hooks/useInventoryWorkbook'
 import { getErrorMessage } from '@/lib/errors'
+import { getWorkbookRefreshMode } from '@/lib/inventoryGrid/refreshPolicy'
+import { useRuntimeSettings } from '@/hooks/useSettings'
+import { getRuntimePreferences } from '@/lib/runtimePreferences'
 import {
   drawInventoryDateTime,
   getDateTimeCellKey,
@@ -61,7 +68,6 @@ import type {
   UniverWorkbookSnapshot,
 } from '@/types/inventoryWorkbook'
 
-const AUTOSAVE_ENABLED = import.meta.env.VITE_INVENTORY_WORKBOOK_AUTOSAVE_ENABLED === 'true'
 const AUTOSAVE_DEBOUNCE_MS = 2_000
 const ARCHIVE_TOOLBAR_COMMAND_ID = 'verde.inventory.archive-product'
 
@@ -433,7 +439,10 @@ const buildDirtyRowsFromWorkbook = (workbook: UniverWorkbookSnapshot, baseline: 
 }
 
 export function InventoryGridPage() {
+  const runtime = useRuntimeSettings()
+  const autosaveEnabled = runtime.data?.general.inventoryAutosave === true
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const inventoryGridCardRef = useRef<HTMLDivElement>(null)
   const univerContainerRef = useRef<HTMLDivElement>(null)
   const univerAPIRef = useRef<UniverInstances['univerAPI'] | null>(null)
@@ -461,7 +470,9 @@ export function InventoryGridPage() {
   })
   const refreshArchiveToolbarRef = useRef<() => void>(() => undefined)
   const saveInFlightRef = useRef(false)
-  const queuedAutosaveRef = useRef(false)
+  const manualSaveInFlightRef = useRef(false)
+  const refreshInFlightRef = useRef(false)
+  const autoRefreshAttemptedRef = useRef(false)
   const inventoryWorkbookQuery = useInventoryWorkbook()
   const saveWorkbookChangesMutation = useSaveInventoryWorkbookChanges()
   const archiveInventoryWorkbookRowMutation = useArchiveInventoryWorkbookRow()
@@ -484,6 +495,10 @@ export function InventoryGridPage() {
   const [isSavingStagedImages, setIsSavingStagedImages] = useState(false)
   const [stagedImageUploadError, setStagedImageUploadError] = useState<unknown>(null)
   const [isInventoryGridFullscreen, setIsInventoryGridFullscreen] = useState(false)
+  const [needsWorkbookRefresh, setNeedsWorkbookRefresh] = useState(false)
+  const [manualSaveLocked, setManualSaveLocked] = useState(false)
+  const [refreshConfirmOpen, setRefreshConfirmOpen] = useState(false)
+  const [refreshError, setRefreshError] = useState<string | null>(null)
   const [fullscreenError, setFullscreenError] = useState<string | null>(null)
   const workbookData = inventoryWorkbookQuery.data
   const workbook = workbookData?.workbook
@@ -711,7 +726,7 @@ export function InventoryGridPage() {
           container,
           header: true,
           toolbar: true,
-          ribbonType: isInventoryGridFullscreen ? 'classic' : 'simple',
+          ribbonType: 'classic',
           footer: {
             sheetBar: true,
             statisticBar: true,
@@ -883,6 +898,7 @@ export function InventoryGridPage() {
       if (eventApi.Event?.SheetValueChanged) {
         disposables.push(
           eventApi.addEvent(eventApi.Event.SheetValueChanged, (event) => {
+            if (saveInFlightRef.current || manualSaveInFlightRef.current) return
             syncDraftRowsFromChange(event as SheetValueChangedEvent)
             void rebuildDirtyRowsFromRuntime()
             invalidateAffectedImagePreviews(event as SheetValueChangedEvent)
@@ -894,6 +910,10 @@ export function InventoryGridPage() {
         disposables.push(
           eventApi.addEvent(eventApi.Event.BeforeSheetEditStart, (event) => {
             const cellEvent = event as BeforeSheetEditStartEvent
+            if (saveInFlightRef.current || manualSaveInFlightRef.current) {
+              cellEvent.cancel = true
+              return
+            }
             const cellKey = getPublishedToggleCellKey({
               sheetId: cellEvent.worksheet.getSheetId(),
               rowIndex: cellEvent.row,
@@ -919,6 +939,7 @@ export function InventoryGridPage() {
       if (eventApi.Event?.CellClicked) {
         disposables.push(
           eventApi.addEvent(eventApi.Event.CellClicked, (event) => {
+            if (saveInFlightRef.current || manualSaveInFlightRef.current) return
             const cellEvent = event as CellClickedEvent
             const cellKey = getPublishedToggleCellKey({
               sheetId: cellEvent.worksheet.getSheetId(),
@@ -1004,6 +1025,7 @@ export function InventoryGridPage() {
 
   const handleStageImage = useCallback(
     async (target: InventoryImageEditorTarget, image: File) => {
+      if (saveInFlightRef.current || manualSaveInFlightRef.current) return
       if (target.kind === 'draft') {
         const key = rowKey(target.sheetId, target.rowIndex)
         const draft = draftRowsRef.current.get(key)
@@ -1072,12 +1094,13 @@ export function InventoryGridPage() {
 
   const handleArchiveToolbarAction = useCallback(() => {
     const archive = getSelectedArchiveTarget()
-    if (!archive || hasClientWork) return
+    if (!archive || hasClientWork || saveInFlightRef.current || manualSaveInFlightRef.current) return
 
     setArchiveTarget(archive)
   }, [getSelectedArchiveTarget, hasClientWork])
 
   const handleAddProductRow = useCallback(() => {
+    if (saveInFlightRef.current || manualSaveInFlightRef.current) return
     const activeSheet = univerAPIRef.current?.getActiveWorkbook()?.getActiveSheet()
     const sheetId = activeSheet?.getSheetId()
     const sheetMetadata = workbookData?.metadata.sheets.find((sheet) => sheet.sheetId === sheetId)
@@ -1118,6 +1141,7 @@ export function InventoryGridPage() {
 
   const handleCreateCategory = useCallback(async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (saveInFlightRef.current || manualSaveInFlightRef.current) return
     const name = newCategoryName.trim()
     if (!name) {
       setStagedImageUploadError(new Error('Category name is required.'))
@@ -1168,14 +1192,11 @@ export function InventoryGridPage() {
   const flushDeltaSave = useCallback(
     async (saveMode: 'manual' | 'autosave', shouldRefetch = true) => {
       const hasStagedImages = stagedImageUploadsRef.current.size > 0
-      if (!workbookData || (dirtyRows.size === 0 && !hasStagedImages) || (hasConflict && saveMode === 'autosave')) {
+      if (!workbookData || (saveMode === 'autosave' && (hasConflict || !getRuntimePreferences()?.general.inventoryAutosave))) {
         return null
       }
 
-      if (saveInFlightRef.current) {
-        queuedAutosaveRef.current = true
-        return null
-      }
+      if (saveInFlightRef.current) return null
 
       saveInFlightRef.current = true
       setSaveResult(null)
@@ -1185,7 +1206,7 @@ export function InventoryGridPage() {
           await uploadStagedImagesForManualSave()
         }
 
-        const currentDirtyRows = hasStagedImages ? await rebuildDirtyRowsFromRuntime() : dirtyRows
+        const currentDirtyRows = await rebuildDirtyRowsFromRuntime()
         if (currentDirtyRows.size === 0) {
           return null
         }
@@ -1229,14 +1250,9 @@ export function InventoryGridPage() {
         return result
       } finally {
         saveInFlightRef.current = false
-        if (queuedAutosaveRef.current && dirtyRows.size > 0 && !hasConflict) {
-          queuedAutosaveRef.current = false
-          void flushDeltaSave('autosave')
-        }
       }
     },
     [
-      dirtyRows,
       hasConflict,
       inventoryWorkbookQuery,
       rebuildDirtyRowsFromRuntime,
@@ -1293,7 +1309,7 @@ export function InventoryGridPage() {
   }, [createInventoryGridProductMutation, workbookData])
 
   useEffect(() => {
-    if (!AUTOSAVE_ENABLED || dirtyRows.size === 0 || stagedImageUploadCount > 0 || hasConflict) {
+    if (!autosaveEnabled || dirtyRows.size === 0 || stagedImageUploadCount > 0 || hasConflict) {
       return
     }
 
@@ -1302,9 +1318,12 @@ export function InventoryGridPage() {
     }, AUTOSAVE_DEBOUNCE_MS)
 
     return () => window.clearTimeout(timeout)
-  }, [dirtyRows, flushDeltaSave, hasConflict, stagedImageUploadCount])
+  }, [autosaveEnabled, dirtyRows, flushDeltaSave, hasConflict, stagedImageUploadCount])
 
   const handleSave = useCallback(async () => {
+    if (manualSaveInFlightRef.current || saveInFlightRef.current) return
+    manualSaveInFlightRef.current = true
+    setManualSaveLocked(true)
     setStagedImageUploadError(null)
     try {
       const [deltaResult, draftResult] = await Promise.allSettled([
@@ -1332,28 +1351,125 @@ export function InventoryGridPage() {
       }
     } catch (error) {
       setStagedImageUploadError(error)
+    } finally {
+      manualSaveInFlightRef.current = false
+      setManualSaveLocked(false)
     }
   }, [clearDraftRows, flushDeltaSave, inventoryWorkbookQuery, saveDraftRows])
 
-  const isSaving = saveWorkbookChangesMutation.isPending || archiveInventoryWorkbookRowMutation.isPending || isSavingStagedImages || createInventoryGridProductMutation.isPending || uploadStagedInventoryImageMutation.isPending
+  const isSaving = manualSaveLocked || saveWorkbookChangesMutation.isPending || archiveInventoryWorkbookRowMutation.isPending || isSavingStagedImages || createInventoryGridProductMutation.isPending || uploadStagedInventoryImageMutation.isPending
+  const isWorkbookFetching = inventoryWorkbookQuery.isFetching
+  const refetchWorkbook = inventoryWorkbookQuery.refetch
+  const workbookNeedsRefresh = needsWorkbookRefresh || inventoryWorkbookQuery.isStale
+  const hasLocalSessionWork = hasClientWork || Boolean(imageUrlEditorTarget) || Boolean(archiveTarget) || isCreateCategoryOpen
+  const refreshMode = getWorkbookRefreshMode(hasLocalSessionWork, workbookNeedsRefresh)
+
+  const refreshWorkbookSafely = useCallback(async () => {
+    if (refreshInFlightRef.current || saveInFlightRef.current || manualSaveInFlightRef.current || isSaving || isWorkbookFetching || !workbookData) {
+      setNeedsWorkbookRefresh(true)
+      return false
+    }
+
+    refreshInFlightRef.current = true
+    try {
+      const liveDirtyRows = await rebuildDirtyRowsFromRuntime()
+      const unresolvedDrafts = [...draftRowsRef.current.values()].some((draft) => draft.status !== 'created')
+      if (liveDirtyRows.size > 0 || unresolvedDrafts || stagedImageUploadsRef.current.size > 0 || imageUrlEditorTarget || archiveTarget || isCreateCategoryOpen || saveInFlightRef.current || manualSaveInFlightRef.current) {
+        setNeedsWorkbookRefresh(true)
+        return false
+      }
+
+      const refreshed = await refetchWorkbook()
+      setNeedsWorkbookRefresh(refreshed.isError)
+      return !refreshed.isError
+    } catch {
+      setNeedsWorkbookRefresh(true)
+      return false
+    } finally {
+      refreshInFlightRef.current = false
+    }
+  }, [archiveTarget, imageUrlEditorTarget, isCreateCategoryOpen, isSaving, isWorkbookFetching, rebuildDirtyRowsFromRuntime, refetchWorkbook, workbookData])
+
+  const handleRefreshClick = useCallback(() => {
+    if (isSaving || isWorkbookFetching || saveInFlightRef.current || manualSaveInFlightRef.current) return
+    if (refreshMode === 'confirm-discard') {
+      setRefreshConfirmOpen(true)
+      return
+    }
+    if (refreshMode === 'disabled') return
+    void refreshWorkbookSafely()
+  }, [isSaving, isWorkbookFetching, refreshMode, refreshWorkbookSafely])
+
+  const reloadWorkbookDiscardingChanges = useCallback(async () => {
+    if (isSaving || saveInFlightRef.current || manualSaveInFlightRef.current) throw new Error('Wait for the current save to finish.')
+    setRefreshError(null)
+    try {
+      const latest = await getInventoryWorkbook({ categories: 'all' })
+      if (saveInFlightRef.current || manualSaveInFlightRef.current) throw new Error('A save started while reloading. Try again after it finishes.')
+
+      for (const staged of stagedImageUploadsRef.current.values()) URL.revokeObjectURL(staged.previewUrl)
+      stagedImageUploadsRef.current.clear()
+      stagedImagePreviewUrlsRef.current.clear()
+      setStagedImageUploadCount(0)
+      setImageUrlEditorTarget(null)
+      setArchiveTarget(null)
+      setIsCreateCategoryOpen(false)
+      setNewCategoryName('')
+      setNewCategoryDescription('')
+      setDirtyRows(new Map())
+      setHasConflict(false)
+      setSaveResult(null)
+      setStagedImageUploadError(null)
+      tokenOverridesRef.current.clear()
+      runtimeWorkbookRef.current = null
+      workbookSourceRef.current = undefined
+      imagePreviewCacheRef.current.clear()
+      clearDraftRows()
+      queryClient.setQueryData(inventoryWorkbookQueryKeys.all, latest)
+      setNeedsWorkbookRefresh(false)
+    } catch (error) {
+      setRefreshError(getErrorMessage(error, { context: 'load' }))
+      throw error
+    }
+  }, [clearDraftRows, isSaving, queryClient])
+
+  useEffect(() => {
+    if (!workbookData || !workbookNeedsRefresh) {
+      autoRefreshAttemptedRef.current = false
+      return
+    }
+    if (hasLocalSessionWork || isSaving || isWorkbookFetching || saveInFlightRef.current || manualSaveInFlightRef.current || autoRefreshAttemptedRef.current) return
+    autoRefreshAttemptedRef.current = true
+    void refreshWorkbookSafely()
+  }, [hasLocalSessionWork, isSaving, isWorkbookFetching, refreshWorkbookSafely, workbookData, workbookNeedsRefresh])
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return
+      if (hasLocalSessionWork || isSaving || saveInFlightRef.current || manualSaveInFlightRef.current) {
+        setNeedsWorkbookRefresh(true)
+        return
+      }
+      autoRefreshAttemptedRef.current = false
+      void refreshWorkbookSafely()
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }, [hasLocalSessionWork, isSaving, refreshWorkbookSafely])
 
   useEffect(() => {
     toolbarActionsRef.current = {
-      refresh: () => {
-        if (!inventoryWorkbookQuery.isFetching && !isSaving && !hasClientWork) {
-          void inventoryWorkbookQuery.refetch()
-        }
-      },
+      refresh: handleRefreshClick,
       save: () => {
         if (workbookData && hasClientWork && !isSaving && !inventoryWorkbookQuery.isFetching) {
           void handleSave()
         }
       },
       archive: handleArchiveToolbarAction,
-      canArchive: () => !isSaving && !hasClientWork && getSelectedArchiveTarget() !== null,
+      canArchive: () => !isSaving && !hasClientWork && !saveInFlightRef.current && !manualSaveInFlightRef.current && getSelectedArchiveTarget() !== null,
       addProduct: handleAddProductRow,
       createCategory: () => {
-        if (hasClientWork) {
+        if (hasClientWork || isSaving || saveInFlightRef.current || manualSaveInFlightRef.current) {
           setStagedImageUploadError(new Error('Save or resolve workbook changes before creating a category.'))
           return
         }
@@ -1361,7 +1477,7 @@ export function InventoryGridPage() {
       },
     }
     refreshArchiveToolbarRef.current()
-  }, [getSelectedArchiveTarget, handleAddProductRow, handleArchiveToolbarAction, handleSave, hasClientWork, inventoryWorkbookQuery, isSaving, workbookData])
+  }, [getSelectedArchiveTarget, handleAddProductRow, handleArchiveToolbarAction, handleRefreshClick, handleSave, hasClientWork, inventoryWorkbookQuery.isFetching, isSaving, workbookData])
 
   const saveButtonText = isSaving
     ? 'Saving...'
@@ -1377,7 +1493,9 @@ export function InventoryGridPage() {
         ? 'Save failed'
         : hasClientWork
           ? 'Unsaved'
-          : 'Saved'
+          : workbookNeedsRefresh
+            ? 'Out of date'
+            : 'Saved'
 
   return (
     <section className="space-y-6">
@@ -1407,11 +1525,12 @@ export function InventoryGridPage() {
             <Button
               type="button"
               variant="secondary"
-              disabled={inventoryWorkbookQuery.isFetching || isSaving || hasClientWork}
-              onClick={() => void inventoryWorkbookQuery.refetch()}
+              disabled={inventoryWorkbookQuery.isFetching || isSaving || refreshMode === 'disabled'}
+              title={refreshMode === 'confirm-discard' ? 'Reloading requires confirmation and discards unsaved rows, images, and drafts.' : 'Refresh the latest inventory workbook'}
+              onClick={handleRefreshClick}
             >
               <RefreshCw className={cn('size-4', inventoryWorkbookQuery.isFetching && 'animate-spin')} />
-              Refresh
+              {refreshMode === 'confirm-discard' ? 'Reload latest' : 'Refresh'}
             </Button>
             <Button
               type="button"
@@ -1424,6 +1543,17 @@ export function InventoryGridPage() {
           </div>
         }
       />
+
+      {workbookNeedsRefresh ? (
+        <div className="rounded-lg border border-warning/50 bg-pending-bg px-4 py-3 text-sm text-pending-text" role="status">
+          {hasClientWork
+            ? 'New inventory data may be available. Your unsaved cells, staged images, and new rows are retained. Save or resolve your changes, or choose Reload latest and confirm to discard them.'
+            : hasLocalSessionWork
+              ? 'New inventory data may be available while an editing dialog is open. Finish it first, or choose Reload latest and confirm to close it.'
+              : 'Inventory data may have changed elsewhere. Refreshing will load the latest workbook.'}
+        </div>
+      ) : null}
+      {refreshError ? <p className="rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-sm text-error" role="alert">{refreshError}</p> : null}
 
       {inventoryWorkbookQuery.isLoading ? <InventoryGridLoadingState /> : null}
 
@@ -1450,6 +1580,17 @@ export function InventoryGridPage() {
           </ul>
         </div>
       ) : null}
+
+      <ConfirmDialog
+        open={refreshConfirmOpen}
+        onOpenChange={setRefreshConfirmOpen}
+        title="Reload the latest workbook?"
+        description="This discards unsaved cell edits, staged image replacements, and unsaved product rows in this sheet. Nothing will be saved first."
+        variant="warning"
+        confirmLabel="Discard and reload"
+        isLoading={isSaving || inventoryWorkbookQuery.isFetching}
+        onConfirm={reloadWorkbookDiscardingChanges}
+      />
 
       <Dialog open={Boolean(archiveTarget)} onOpenChange={(open) => !open && setArchiveTarget(null)}>
         <DialogContent>
@@ -1532,7 +1673,7 @@ export function InventoryGridPage() {
                 {productCount ?? 0} products · {sheetCount} workbook sheet{sheetCount === 1 ? '' : 's'} · {statusText}
                 {dirtyCellCount > 0 ? ` · ${dirtyRowCount} changed rows / ${dirtyCellCount} cells` : ''}
                 {draftRowCount > 0 ? ` · ${draftRowCount} new product${draftRowCount === 1 ? '' : 's'} staged` : ''}
-                {AUTOSAVE_ENABLED ? ' · autosave on' : ''}
+                {autosaveEnabled ? ' · autosave on' : ' · manual save'}
               </p>
             </div>
             <div className="flex w-fit items-center gap-2">
@@ -1559,7 +1700,7 @@ export function InventoryGridPage() {
           ) : null}
 
           {workbook ? (
-            <div className="inventory-grid-host h-[72vh] min-h-[560px] overflow-hidden bg-white">
+            <div className={cn('inventory-grid-host h-[72vh] min-h-[560px] overflow-hidden bg-white', isSaving && 'pointer-events-none opacity-80')} aria-busy={isSaving} inert={isSaving}>
               <div ref={univerContainerRef} className="size-full" />
             </div>
           ) : (

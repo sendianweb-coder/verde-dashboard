@@ -234,12 +234,14 @@ export interface JournalListParams {
 export interface InvoiceListParams {
   status?: InvoiceStatus
   customerId?: string
+  projectId?: string
   limit?: number
   offset?: number
 }
 
 export interface PaymentListParams {
   invoiceId?: string
+  projectId?: string
   limit?: number
   offset?: number
 }

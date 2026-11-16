@@ -6,19 +6,24 @@ import {
   deactivateProduct,
   getAllProducts,
   getProductById,
+  getProductEditFields,
   getProducts,
   getStockMovements,
   getWooCommerceSyncStatus,
   resolveScannedProducts,
+  retryProductWordPressSync,
   syncWooCommerceProducts,
+  updateProductCosting,
   type GetProductsParams,
   updateProduct,
 } from '@/api/products.api'
+import { invalidateProductAndWorkbookCaches } from '@/lib/queryInvalidation'
 import type {
   CreateProductPayload,
   ResolveScannedProductsPayload,
   StockAdjustmentPayload,
   SyncWooCommerceProductsParams,
+  UpdateProductCostingPayload,
   UpdateProductPayload,
 } from '@/types/product'
 
@@ -31,6 +36,7 @@ export const productsQueryKeys = {
   paginatedList: (params?: GetProductsParams) => ['products', 'paginated-list', params] as const,
   detail: (id: string) => ['products', 'detail', id] as const,
   movements: (id: string) => ['products', 'movements', id] as const,
+  editFields: (id: string) => ['products', 'edit-fields', id] as const,
   syncStatus: ['products', 'sync-status', 'woocommerce'] as const,
 }
 
@@ -55,6 +61,15 @@ export function useProduct(id: string) {
     queryKey: productsQueryKeys.detail(id),
     queryFn: () => getProductById(id),
     enabled: Boolean(id),
+    staleTime: PRODUCTS_DETAIL_STALE_TIME,
+  })
+}
+
+export function useProductEditFields(id: string, enabled = true) {
+  return useQuery({
+    queryKey: productsQueryKeys.editFields(id),
+    queryFn: () => getProductEditFields(id),
+    enabled: Boolean(id) && enabled,
     staleTime: PRODUCTS_DETAIL_STALE_TIME,
   })
 }
@@ -88,7 +103,7 @@ export function useCreateProduct() {
   return useMutation({
     mutationFn: (payload: CreateProductPayload) => createProduct(payload),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: productsQueryKeys.all })
+      void invalidateProductAndWorkbookCaches(queryClient)
     },
   })
 }
@@ -103,9 +118,38 @@ export function useUpdateProduct() {
 
   return useMutation({
     mutationFn: ({ id, payload }: UpdateProductMutationPayload) => updateProduct(id, payload),
-    onSuccess: (_updatedProduct, variables) => {
-      void queryClient.invalidateQueries({ queryKey: productsQueryKeys.all })
-      void queryClient.invalidateQueries({ queryKey: productsQueryKeys.detail(variables.id) })
+    onSuccess: (result, variables) => {
+      queryClient.setQueryData(productsQueryKeys.detail(variables.id), result.product)
+      void invalidateProductAndWorkbookCaches(queryClient)
+      void queryClient.invalidateQueries({ queryKey: productsQueryKeys.editFields(variables.id) })
+    },
+  })
+}
+
+interface UpdateProductCostingMutationPayload {
+  id: string
+  payload: UpdateProductCostingPayload
+}
+
+export function useUpdateProductCosting() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ id, payload }: UpdateProductCostingMutationPayload) => updateProductCosting(id, payload),
+    onSuccess: (product, variables) => {
+      queryClient.setQueryData(productsQueryKeys.detail(variables.id), product)
+      void invalidateProductAndWorkbookCaches(queryClient)
+    },
+  })
+}
+
+export function useRetryProductWordPressSync() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (auditId: string) => retryProductWordPressSync(auditId),
+    onSuccess: () => {
+      void invalidateProductAndWorkbookCaches(queryClient)
     },
   })
 }
@@ -115,9 +159,8 @@ export function useDeactivateProduct() {
 
   return useMutation({
     mutationFn: (id: string) => deactivateProduct(id),
-    onSuccess: (_deactivatedProduct, id) => {
-      void queryClient.invalidateQueries({ queryKey: productsQueryKeys.all })
-      void queryClient.invalidateQueries({ queryKey: productsQueryKeys.detail(id) })
+    onSuccess: () => {
+      void invalidateProductAndWorkbookCaches(queryClient)
     },
   })
 }
@@ -133,8 +176,7 @@ export function useAdjustStock() {
   return useMutation({
     mutationFn: ({ id, payload }: AdjustStockMutationPayload) => adjustStock(id, payload),
     onSuccess: (_updatedProduct, variables) => {
-      void queryClient.invalidateQueries({ queryKey: productsQueryKeys.all })
-      void queryClient.invalidateQueries({ queryKey: productsQueryKeys.detail(variables.id) })
+      void invalidateProductAndWorkbookCaches(queryClient)
       void queryClient.invalidateQueries({ queryKey: productsQueryKeys.movements(variables.id) })
     },
   })
@@ -146,7 +188,7 @@ export function useSyncWooCommerceProducts() {
   return useMutation({
     mutationFn: (params?: SyncWooCommerceProductsParams) => syncWooCommerceProducts(params),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: productsQueryKeys.all })
+      void invalidateProductAndWorkbookCaches(queryClient)
       void queryClient.invalidateQueries({ queryKey: productsQueryKeys.syncStatus })
     },
   })

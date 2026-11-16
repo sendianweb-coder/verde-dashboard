@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getMyOrders, getOrderById, getOrders, getOrdersPage, type GetOrdersPageParams, type GetOrdersParams, updateOrderStatus } from '@/api/orders.api'
 import type { UpdateOrderStatusPayload } from '@/types/order'
 
+const PROJECT_HUB_QUERY_KEY = ['projects'] as const
+
 const ORDERS_LIST_STALE_TIME = 60_000
 const ORDERS_DETAIL_STALE_TIME = 30_000
 
@@ -64,6 +66,7 @@ export function useUpdateOrderStatus() {
     onSuccess: (_updatedOrder, variables) => {
       void queryClient.invalidateQueries({ queryKey: ordersQueryKeys.all })
       void queryClient.invalidateQueries({ queryKey: ordersQueryKeys.detail(variables.id) })
+      void queryClient.invalidateQueries({ queryKey: PROJECT_HUB_QUERY_KEY })
     },
   })
 }

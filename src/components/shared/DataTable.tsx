@@ -37,6 +37,8 @@ interface DataTableProps<TData> {
   searchPlaceholder?: string
   searchValue?: string
   onSearchChange?: (value: string) => void
+  /** Optional immediate commit (Enter/blur) for server-driven search inputs. */
+  onSearchCommit?: (value: string) => void
   enableSearch?: boolean
   enableRowSelection?: boolean
   filters?: ReactNode
@@ -72,6 +74,7 @@ export function DataTable<TData>({
   searchPlaceholder = 'Search here...',
   searchValue,
   onSearchChange,
+  onSearchCommit,
   enableSearch = true,
   enableRowSelection = false,
   filters,
@@ -202,6 +205,13 @@ export function DataTable<TData>({
                     placeholder={searchPlaceholder}
                     value={activeSearchValue}
                     onChange={(event) => table.setGlobalFilter(event.target.value)}
+                    onKeyDown={onSearchCommit ? (event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault()
+                        onSearchCommit(activeSearchValue)
+                      }
+                    } : undefined}
+                    onBlur={onSearchCommit ? () => onSearchCommit(activeSearchValue) : undefined}
                     className="h-9 bg-surface pl-8 text-sm shadow-none"
                   />
                 </div>

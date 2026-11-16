@@ -7,6 +7,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useProfitAndLoss, useTrialBalance } from '@/hooks/useAccounts'
+import { useRuntimeSettings } from '@/hooks/useSettings'
+import { accountingDateRange } from '@/lib/accountingDates'
 import { decimalsEqual, formatDecimal } from '@/lib/accountsDecimal'
 import { AccountsQueryState } from './components/AccountsQueryState'
 
@@ -18,29 +20,28 @@ type ReportTab = 'profit-and-loss' | 'trial-balance'
 
 export function AccountsReportsPage() {
   const [tab, setTab] = useState<ReportTab>('profit-and-loss')
+  const runtime = useRuntimeSettings()
+  const timezone = runtime.data?.accounting?.timezone ?? 'UTC'
   const today = useMemo(() => endOfDay(new Date()), [])
   const [from, setFrom] = useState(toDateInput(startOfMonth(today)))
   const [to, setTo] = useState(toDateInput(today))
   const [projectId, setProjectId] = useState('')
 
-  const range = useMemo(
-    () => ({
-      from: new Date(`${from}T00:00:00.000Z`).toISOString(),
-      to: new Date(`${to}T23:59:59.999Z`).toISOString(),
-      ...(projectId.trim() ? { projectId: projectId.trim() } : {}),
-    }),
-    [from, to, projectId],
-  )
+  const range = useMemo(() => {
+    try { return { ...accountingDateRange(from, to, timezone), ...(projectId.trim() ? { projectId: projectId.trim() } : {}) } }
+    catch { return null }
+  }, [from, to, timezone, projectId])
 
-  const profitAndLoss = useProfitAndLoss(range, tab === 'profit-and-loss')
-  const trialBalance = useTrialBalance({ asOf: range.to }, tab === 'trial-balance')
+  const profitAndLoss = useProfitAndLoss(range ?? undefined, tab === 'profit-and-loss' && Boolean(range))
+  const trialBalance = useTrialBalance(range ? { asOf: range.to } : undefined, tab === 'trial-balance' && Boolean(range))
 
   const activeQuery = tab === 'profit-and-loss' ? profitAndLoss : trialBalance
   const balanced = trialBalance.data ? decimalsEqual(trialBalance.data.totalDebit, trialBalance.data.totalCredit) : null
 
   return (
     <div>
-      <PageHeader title="Reports" subtitle="Ledger-derived financial statements for a chosen period." />
+      <PageHeader title="Reports" subtitle={`Ledger currency: ${runtime.data?.ledgerCurrency ?? '—'} · Date boundaries: ${timezone}. Changing the timezone can change which entries fall into a selected day.`} />
+      {!range ? <p role="alert" className="mb-4 text-sm text-destructive">Choose valid start and end dates, with the end date on or after the start.</p> : null}
 
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <div className="flex rounded-lg border border-border bg-surface-raised p-1" role="tablist" aria-label="Report type">
@@ -76,12 +77,12 @@ export function AccountsReportsPage() {
           <span className="text-text-secondary">Project (optional)</span>
           <Input value={projectId} onChange={(event) => setProjectId(event.target.value)} placeholder="Project reference" />
         </label>
-        <Button type="button" variant="secondary" onClick={() => void activeQuery.refetch()}>Refresh</Button>
+        <Button type="button" variant="secondary" disabled={!range} onClick={() => void activeQuery.refetch()}>Refresh</Button>
       </div>
 
       <AccountsQueryState isLoading={activeQuery.isLoading} error={activeQuery.error} onRetry={() => void activeQuery.refetch()} />
 
-      {!activeQuery.isLoading && !activeQuery.error && tab === 'profit-and-loss' && profitAndLoss.data ? (
+      {range && !activeQuery.isLoading && !activeQuery.error && tab === 'profit-and-loss' && profitAndLoss.data ? (
         <div className="grid gap-4 lg:grid-cols-2">
           <Card>
             <CardHeader><CardTitle>Revenue</CardTitle></CardHeader>
@@ -133,7 +134,7 @@ export function AccountsReportsPage() {
         </div>
       ) : null}
 
-      {!activeQuery.isLoading && !activeQuery.error && tab === 'trial-balance' && trialBalance.data ? (
+      {range && !activeQuery.isLoading && !activeQuery.error && tab === 'trial-balance' && trialBalance.data ? (
         <div className="space-y-3">
           <div className="flex items-center gap-2 text-sm">
             <span className="text-text-secondary">Balanced:</span>

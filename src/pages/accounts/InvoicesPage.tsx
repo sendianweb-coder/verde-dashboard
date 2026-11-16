@@ -1,7 +1,9 @@
 import { useState } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Plus, Trash2, X } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
+
+import { ProjectOptionSelect } from '@/components/shared/ProjectOptionSelect'
 
 import { PageHeader } from '@/components/layout/PageHeader'
 import { StatusBadge } from '@/components/shared/StatusBadge'
@@ -10,10 +12,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useCreateInvoice, useInvoices } from '@/hooks/useAccounts'
+import { useRuntimeSettings } from '@/hooks/useSettings'
+import { useProject } from '@/hooks/useProjects'
 import { formatDecimal, isValidAmount } from '@/lib/accountsDecimal'
 import { getErrorMessage } from '@/lib/errors'
 import { formatInvoiceNumber } from './invoiceFormat'
 import type { InvoiceStatus } from '@/types/accounts'
+import type { ProjectOption } from '@/types/project'
 import { AccountsQueryState } from './components/AccountsQueryState'
 import { useAccountsAccess } from './useAccountsAccess'
 
@@ -26,19 +31,43 @@ interface DraftItem {
   taxRate: string
 }
 
-const emptyItem = (): DraftItem => ({ description: '', quantity: '1', unitPrice: '', taxRate: '' })
+const emptyItem = (taxRate = ''): DraftItem => ({ description: '', quantity: '1', unitPrice: '', taxRate })
 
 export function AccountsInvoicesPage() {
   const { canManage } = useAccountsAccess()
+  const runtime = useRuntimeSettings()
+  const invoiceDefaults = runtime.data?.accounting
+  const [searchParams, setSearchParams] = useSearchParams()
+  const linkedProject = searchParams.get('projectId') ?? ''
   const [status, setStatus] = useState<'' | InvoiceStatus>('')
   const [offset, setOffset] = useState(0)
-  const [createOpen, setCreateOpen] = useState(false)
+  const [createOpen, setCreateOpen] = useState(Boolean(searchParams.get('projectId')))
 
-  const invoices = useInvoices({ limit: PAGE_SIZE, offset, ...(status ? { status } : {}) })
+  // Hub links land here with ?projectId=; the list is then server-filtered on that project.
+  const invoices = useInvoices({
+    limit: PAGE_SIZE,
+    offset,
+    ...(status ? { status } : {}),
+    ...(linkedProject ? { projectId: linkedProject } : {}),
+  })
   const createInvoice = useCreateInvoice()
 
-  const [form, setForm] = useState({ customerId: '', projectId: '', notes: '', currency: 'USD', discount: '' })
-  const [items, setItems] = useState<DraftItem[]>([emptyItem()])
+  // Real project name for the dialog prefill and the list chip; fetched only for the linked id.
+  const linkedProjectQuery = useProject(linkedProject)
+  const linkedProjectOption: ProjectOption | null = linkedProjectQuery.data
+    ? { id: linkedProjectQuery.data.project.id, name: linkedProjectQuery.data.project.name }
+    : null
+
+  const clearProjectFilter = () => {
+    if (linkedProject) {
+      searchParams.delete('projectId')
+      setSearchParams(searchParams, { replace: true })
+      setOffset(0)
+    }
+  }
+
+  const [form, setForm] = useState(() => ({ customerId: '', projectId: linkedProject, notes: '', currency: invoiceDefaults?.defaultCurrency ?? '', discount: '' }))
+  const [items, setItems] = useState<DraftItem[]>(() => [emptyItem(invoiceDefaults?.defaultTaxRate)])
 
   const itemsValid = items.every(
     (item) => item.description.trim() && isValidAmount(item.quantity, false) && isValidAmount(item.unitPrice) && (!item.taxRate || isValidAmount(item.taxRate)),
@@ -46,8 +75,9 @@ export function AccountsInvoicesPage() {
   const canSubmit = canManage && form.customerId.trim().length > 0 && items.length > 0 && itemsValid
 
   const resetForm = () => {
-    setForm({ customerId: '', projectId: '', notes: '', currency: 'USD', discount: '' })
-    setItems([emptyItem()])
+    // A project id on the URL prefills new drafts until it is cleared.
+    setForm({ customerId: '', projectId: linkedProject, notes: '', currency: invoiceDefaults?.defaultCurrency ?? '', discount: '' })
+    setItems([emptyItem(invoiceDefaults?.defaultTaxRate)])
   }
 
   const submit = async () => {
@@ -83,12 +113,36 @@ export function AccountsInvoicesPage() {
         subtitle="Draft, issue, and collect customer invoices."
         action={
           canManage ? (
-            <Button type="button" onClick={() => setCreateOpen(true)}>
+            <Button
+              type="button"
+              onClick={() => {
+                if (linkedProject && !form.projectId) {
+                  setForm((previous) => ({ ...previous, projectId: linkedProject }))
+                }
+                resetForm()
+                setCreateOpen(true)
+              }}
+            >
               <Plus className="size-4" /> New invoice
             </Button>
           ) : null
         }
       />
+
+      {linkedProject ? (
+        <div className="mb-4 inline-flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm">
+          <span className="text-text-secondary">Project:</span>
+          <span className="font-medium text-text-primary">{linkedProjectOption?.name ?? linkedProject}</span>
+          <button
+            type="button"
+            aria-label="Clear project filter"
+            className="rounded p-1 text-text-secondary hover:bg-surface hover:text-text-primary"
+            onClick={clearProjectFilter}
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      ) : null}
 
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <label className="grid gap-1 text-sm">
@@ -171,6 +225,7 @@ export function AccountsInvoicesPage() {
           <DialogHeader>
             <DialogTitle>New draft invoice</DialogTitle>
             <DialogDescription>The invoice is created as a draft. Issue it to post revenue to the ledger.</DialogDescription>
+            {form.currency !== runtime.data?.ledgerCurrency ? <p role="status" className="text-sm text-pending-text">This draft cannot be issued unless its currency matches the {runtime.data?.ledgerCurrency} ledger. Currency conversion is not supported.</p> : null}
           </DialogHeader>
 
           <div className="grid gap-3 sm:grid-cols-2">
@@ -178,10 +233,28 @@ export function AccountsInvoicesPage() {
               <span className="font-medium text-text-primary">Customer ID</span>
               <Input value={form.customerId} onChange={(event) => setForm({ ...form, customerId: event.target.value })} placeholder="CUS-001" />
             </label>
-            <label className="grid gap-1 text-sm">
-              <span className="font-medium text-text-primary">Project ID (optional)</span>
-              <Input value={form.projectId} onChange={(event) => setForm({ ...form, projectId: event.target.value })} placeholder="Project reference" />
-            </label>
+            <div className="grid gap-1 text-sm">
+              <span className="font-medium text-text-primary">Project link (optional)</span>
+              <ProjectOptionSelect
+                id="invoice-project"
+                value={form.projectId}
+                selectedOption={
+                  form.projectId
+                    ? linkedProjectOption?.id === form.projectId
+                      ? linkedProjectOption
+                      : { id: form.projectId, name: form.projectId }
+                    : null
+                }
+                onChange={(option) => {
+                  setForm({ ...form, projectId: option?.id ?? '' })
+                  if (linkedProject) {
+                    searchParams.delete('projectId')
+                    setSearchParams(searchParams, { replace: true })
+                    setOffset(0)
+                  }
+                }}
+              />
+            </div>
             <label className="grid gap-1 text-sm">
               <span className="font-medium text-text-primary">Currency</span>
               <Input value={form.currency} maxLength={3} onChange={(event) => setForm({ ...form, currency: event.target.value.toUpperCase() })} />
@@ -254,7 +327,7 @@ export function AccountsInvoicesPage() {
                 </Button>
               </div>
             ))}
-            <Button type="button" variant="secondary" size="sm" onClick={() => setItems([...items, emptyItem()])}>
+            <Button type="button" variant="secondary" size="sm" onClick={() => setItems([...items, emptyItem(invoiceDefaults?.defaultTaxRate)])}>
               <Plus className="size-4" /> Add line
             </Button>
           </div>

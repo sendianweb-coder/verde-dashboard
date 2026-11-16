@@ -1,3 +1,4 @@
+export type ProductDecimal = number | string
 export type StockMovementType = 'PURCHASE' | 'CUSTOMER_ORDER' | 'INTERNAL_USE' | 'ADJUSTMENT' | 'RETURN'
 export type ProductStockStatus = 'instock' | 'outofstock'
 export type ProductCatalogVisibility = 'visible' | 'hidden'
@@ -60,13 +61,16 @@ export interface Product {
   slug: string | null
   description: string | null
   shortDescription: string | null
-  price: string
-  regularPrice: number | null
-  salePrice: number | null
+  price?: ProductDecimal
+  regularPrice: ProductDecimal | null
+  salePrice?: ProductDecimal | null
+  costPrice?: ProductDecimal | null
+  sellingPrice?: ProductDecimal | null
+  costMethod?: string
   totalQuantity: number
   reservedQuantity: number
   availableQuantity: number
-  stockStatus: ProductStockStatus
+  stockStatus: ProductStockStatus | null
   lowStockAmount: number | null
   backordersAllowed: boolean
   categoryId: string | null
@@ -75,7 +79,7 @@ export interface Product {
   isActive: boolean
   published: boolean
   featured: boolean
-  catalogVisibility: ProductCatalogVisibility
+  catalogVisibility: ProductCatalogVisibility | null
   tags: string | null
   brand: string | null
   height: string | null
@@ -86,10 +90,10 @@ export interface Product {
   origin: string | null
   colorType: string | null
   potType: string | null
-  weightKg: number | null
-  lengthCm: number | null
-  widthCm: number | null
-  heightCm: number | null
+  weightKg: ProductDecimal | null
+  lengthCm: ProductDecimal | null
+  widthCm: ProductDecimal | null
+  heightCm: ProductDecimal | null
   position: number | null
   allowReviews: boolean
   purchaseNote: string | null
@@ -101,13 +105,20 @@ export interface Product {
   updatedAt: string
 }
 
+export interface StockMovementActor {
+  id: string
+  name: string
+}
+
 export interface StockMovement {
   id: string
   productId: string
   type: StockMovementType
   delta: number
   referenceId: string | null
+  requestReference: string | null
   note: string | null
+  actor: StockMovementActor | null
   createdAt: string
 }
 
@@ -182,41 +193,64 @@ export interface CreateProductPayload {
 }
 
 export interface UpdateProductPayload {
+  expectedUpdatedAt: string
   name?: string
   sku?: string
   price?: number
   categoryId?: string | null
   isActive?: boolean
-  imageUrl?: string
-  description?: string
-  shortDescription?: string
+  imageUrl?: string | null
+  description?: string | null
+  shortDescription?: string | null
+  slug?: string | null
   regularPrice?: number
   salePrice?: number | null
-  totalQuantity?: number
-  stockStatus?: ProductStockStatus
   lowStockAmount?: number | null
   backordersAllowed?: boolean
   published?: boolean
   featured?: boolean
-  catalogVisibility?: ProductCatalogVisibility
-  tags?: string
-  brand?: string
-  height?: string
-  potSize?: string
-  unitOfMeasure?: string
-  latinName?: string
-  shape?: string
-  origin?: string
-  colorType?: string
-  potType?: string
+  catalogVisibility?: ProductCatalogVisibility | null
+  tags?: string | null
+  brand?: string | null
+  height?: string | null
+  potSize?: string | null
+  unitOfMeasure?: string | null
+  latinName?: string | null
+  shape?: string | null
+  origin?: string | null
+  colorType?: string | null
+  potType?: string | null
   weightKg?: number | null
   lengthCm?: number | null
   widthCm?: number | null
   heightCm?: number | null
   position?: number | null
   allowReviews?: boolean
-  purchaseNote?: string
-  shippingClass?: string
+  purchaseNote?: string | null
+  shippingClass?: string | null
+  attributes?: ProductRecord | null
+  meta?: ProductRecord | null
+}
+
+export interface ProductEditFields {
+  salePrice: ProductDecimal | null
+}
+
+export interface ProductWordPressSyncResult {
+  status: 'disabled' | 'created' | 'updated' | 'failed'
+  auditId?: string
+  message?: string
+}
+
+export interface UpdateProductResult {
+  product: Product
+  wordPressSync?: ProductWordPressSyncResult
+}
+
+export interface UpdateProductCostingPayload {
+  expectedUpdatedAt: string
+  costPrice?: number | null
+  sellingPrice?: number | null
 }
 
 export interface StockAdjustmentPayload {

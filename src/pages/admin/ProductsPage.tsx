@@ -1,11 +1,12 @@
 import type { ColumnDef } from '@tanstack/react-table'
-import { Eye, Filter, MoreHorizontal, Package, Power, RefreshCw } from 'lucide-react'
+import { Eye, FileSpreadsheet, Filter, MoreHorizontal, Package, Pencil, Power, RefreshCw } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { PageHeader } from '@/components/layout/PageHeader'
 import { CreateProductDialog } from '@/components/admin/products/CreateProductDialog'
+import { EditProductDialog } from '@/components/admin/products/EditProductDialog'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { DataTable } from '@/components/shared/DataTable'
 import { StockIndicator } from '@/components/shared/StockIndicator'
@@ -120,6 +121,7 @@ export function AdminProductsPage() {
   const [pageIndex, setPageIndex] = useState(0)
   const [pageSize, setPageSize] = useState(20)
   const [productPendingDeactivation, setProductPendingDeactivation] = useState<Product | null>(null)
+  const [productToEdit, setProductToEdit] = useState<string | null>(null)
   const productParams = useMemo(
     () => ({
       categoryId: categoryFilter === 'all' ? undefined : categoryFilter,
@@ -240,6 +242,10 @@ export function AdminProductsPage() {
                 <Eye className="size-4" />
                 View product
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setProductToEdit(row.original.id)}>
+                <Pencil className="size-4" />
+                Edit product
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 disabled={!row.original.isActive}
@@ -263,7 +269,13 @@ export function AdminProductsPage() {
         title="Product Management" 
         subtitle="Monitor and maintain product inventory" 
         action={
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button asChild variant="outline">
+              <Link to="/admin/inventory-grid">
+                <FileSpreadsheet className="size-4" />
+                Inventory Excel
+              </Link>
+            </Button>
             <Button
               type="button"
               variant="secondary"
@@ -395,6 +407,10 @@ export function AdminProductsPage() {
         emptyTitle="No products found"
         emptyDescription="Create products to manage them from this page."
       />
+
+      {productToEdit ? (
+        <EditProductDialog open productId={productToEdit} onOpenChange={(open) => { if (!open) setProductToEdit(null) }} />
+      ) : null}
 
       <ConfirmDialog
         open={Boolean(productPendingDeactivation)}

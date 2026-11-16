@@ -17,7 +17,7 @@ export function FormField({ htmlFor, label, hint, error, children }: FormFieldPr
       {children}
       {hint ? <p className="mt-1 text-xs text-text-secondary">{hint}</p> : null}
       {error ? (
-        <p className="mt-1 text-xs text-error" role="alert">
+        <p id={htmlFor ? `${htmlFor}-error` : undefined} className="mt-1 text-xs text-error" role="alert">
           {error}
         </p>
       ) : null}

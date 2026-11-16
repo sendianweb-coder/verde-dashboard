@@ -1,6 +1,7 @@
 import axios from 'axios'
 
 import { useAuthStore } from '@/store/authStore'
+import { queryClient } from '@/lib/queryClient'
 
 const baseURL = import.meta.env.VITE_API_BASE_URL ?? '/api/v1'
 
@@ -26,6 +27,7 @@ apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error?.response?.status === 401) {
+      queryClient.removeQueries({ queryKey: ['settings'] })
       useAuthStore.getState().clearAuth()
 
       if (typeof window !== 'undefined' && window.location.pathname !== '/login') {

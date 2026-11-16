@@ -19,13 +19,15 @@ export function ProjectOptionSelect({ id, value, selectedOption, disabled = fals
 
   return (
     <MultipleSelector
+      key={selected.length ? 'selected' : 'empty'}
       value={selected}
       defaultOptions={selected}
       maxSelected={1}
+      hideClearAllButton
       disabled={disabled}
       placeholder="Search projects..."
       commandProps={{ label: 'Select project' }}
-      inputProps={{ id, 'aria-label': 'Search projects' }}
+      inputProps={{ id, 'aria-label': 'Search projects', className: selected.length ? 'hidden' : undefined }}
       loadingIndicator={<p className="px-2 py-3 text-sm text-text-secondary" role="status">Loading projects...</p>}
       errorIndicator={<p className="px-2 py-3 text-sm text-error" role="alert">Unable to load projects.</p>}
       emptyIndicator={<p className="text-center text-sm text-text-secondary">No projects found.</p>}

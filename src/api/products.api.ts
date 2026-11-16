@@ -3,14 +3,18 @@ import type { ApiSuccessResponse, OffsetPaginatedResponse } from '@/types/common
 import type {
   CreateProductPayload,
   Product,
+  ProductEditFields,
   ProductStockStatus,
+  ProductWordPressSyncResult,
   ResolveScannedProductsPayload,
   ResolveScannedProductsResponse,
   IntegrationSyncState,
   StockAdjustmentPayload,
   StockMovement,
   SyncWooCommerceProductsParams,
+  UpdateProductCostingPayload,
   UpdateProductPayload,
+  UpdateProductResult,
   WooCommerceSyncResponse,
 } from '@/types/product'
 
@@ -72,8 +76,26 @@ export async function createProduct(payload: CreateProductPayload): Promise<Prod
   return data.data
 }
 
-export async function updateProduct(id: string, payload: UpdateProductPayload): Promise<Product> {
-  const { data } = await apiClient.patch<ApiSuccessResponse<Product>>(`/products/${id}`, payload)
+export async function getProductEditFields(id: string): Promise<ProductEditFields> {
+  const { data } = await apiClient.get<ApiSuccessResponse<ProductEditFields>>(`/products/${id}/edit-fields`)
+  return data.data
+}
+
+export async function updateProduct(id: string, payload: UpdateProductPayload): Promise<UpdateProductResult> {
+  const { data } = await apiClient.patch<ApiSuccessResponse<Product> & { wordPressSync?: ProductWordPressSyncResult }>(
+    `/products/${id}`,
+    payload,
+  )
+  return { product: data.data, wordPressSync: data.wordPressSync }
+}
+
+export async function updateProductCosting(id: string, payload: UpdateProductCostingPayload): Promise<Product> {
+  const { data } = await apiClient.patch<ApiSuccessResponse<Product>>(`/products/${id}/costing`, payload)
+  return data.data
+}
+
+export async function retryProductWordPressSync(auditId: string): Promise<ProductWordPressSyncResult> {
+  const { data } = await apiClient.post<ApiSuccessResponse<ProductWordPressSyncResult>>(`/products/sync/audits/${auditId}/retry`)
   return data.data
 }
 

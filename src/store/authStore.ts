@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 
 import type { AuthUser } from '@/types/auth'
+import { setRuntimePreferences } from '@/lib/runtimePreferences'
 
 interface AuthStoreState {
   user: AuthUser | null
@@ -38,7 +39,7 @@ export const useAuthStore = create<AuthStoreState>()(
           accessToken: token ?? null,
           authMode: token ? 'bearer' : 'cookie',
         }),
-      clearAuth: () => set({ user: null, role: null, isAuthenticated: false, accessToken: null, authMode: null }),
+      clearAuth: () => { setRuntimePreferences(undefined); set({ user: null, role: null, isAuthenticated: false, accessToken: null, authMode: null }) },
     }),
     {
       name: 'verde-auth',

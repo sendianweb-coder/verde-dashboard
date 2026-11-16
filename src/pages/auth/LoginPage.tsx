@@ -6,7 +6,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useLogin } from '@/hooks/useAuth'
-import { APP_NAME } from '@/lib/constants'
+import { usePublicSettings } from '@/hooks/useSettings'
 import { getErrorMessage } from '@/lib/errors'
 import { loginSchema, type LoginFormValues } from '@/lib/validators'
 import { roleRoutes } from '@/routes/roleRoutes'
@@ -15,6 +15,7 @@ export function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const loginMutation = useLogin()
+  const publicSettings = usePublicSettings()
   const [formError, setFormError] = useState<string | null>(null)
 
   const {
@@ -50,7 +51,7 @@ export function LoginPage() {
       <div className="w-full max-w-sm">
         <div className="rounded-xl border border-border bg-surface-raised p-6 shadow-sm">
           <p className="text-caption font-medium uppercase tracking-wider text-text-secondary">Internal Access</p>
-          <h1 className="mt-2 text-h1 text-text-primary">{APP_NAME}</h1>
+          <h1 className="mt-2 text-h1 text-text-primary">{publicSettings.data?.appName || 'Verde Support App'}</h1>
           <p className="mt-1 text-body-sm text-text-secondary">Sign in with your company account</p>
 
           <form className="mt-6 space-y-4" onSubmit={handleSubmit(onSubmit)}>

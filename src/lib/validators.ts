@@ -31,16 +31,88 @@ export const resetUserPasswordSchema = z
   })
 
 export const createProductSchema = z.object({
-  name: z.string().min(2, 'Product name must be at least 2 characters.').max(100, 'Product name must be at most 100 characters.'),
-  sku: z.string().trim().min(1, 'SKU is required.').transform((value) => value.toUpperCase()),
-  categoryId: z.string().optional(),
-  price: z.number().min(0.01, 'Price must be at least 0.01.').refine((value) => Number(value.toFixed(2)) === value, 'Price can have up to 2 decimal places.'),
-  totalQuantity: z.number().int().min(0, 'Total quantity cannot be negative.').optional(),
-  imageUrl: z.union([z.literal(''), z.url('Image URL must be a valid URL.')]).optional(),
-  isActive: z.boolean().optional(),
+  name: z.string().trim().min(1, 'Product name is required.').max(255),
+  sku: z.string().trim().min(1, 'SKU is required.').max(128),
+  categoryId: z.string().min(1, 'Category is required.'),
+  regularPrice: z.number().finite().nonnegative().refine((value) => Number(value.toFixed(2)) === value, 'Price can have up to 2 decimal places.'),
+  totalQuantity: z.number().int().min(0, 'Total quantity cannot be negative.'),
+  imageUrl: z.string().refine((value) => value === '' || (z.url().safeParse(value).success && /^https?:\/\//i.test(value)), 'Enter an HTTP or HTTPS image URL.'),
+  description: z.string(), shortDescription: z.string(), latinName: z.string(), potSize: z.string(), height: z.string(),
+  unitOfMeasure: z.string(), shape: z.string(), origin: z.string(), colorType: z.string(), potType: z.string(),
+  slug: z.string(), tags: z.string(), brand: z.string(), purchaseNote: z.string(), shippingClass: z.string(),
+  salePrice: z.number().finite().nonnegative().nullable().refine((value) => value === null || Number(value.toFixed(2)) === value, 'Price can have up to 2 decimal places.'),
+  weightKg: z.number().finite().positive().nullable().refine((value) => value === null || Number(value.toFixed(3)) === value, 'Weight can have up to 3 decimal places.'),
+  lengthCm: z.number().finite().positive().nullable().refine((value) => value === null || Number(value.toFixed(2)) === value, 'Length can have up to 2 decimal places.'),
+  widthCm: z.number().finite().positive().nullable().refine((value) => value === null || Number(value.toFixed(2)) === value, 'Width can have up to 2 decimal places.'),
+  heightCm: z.number().finite().positive().nullable().refine((value) => value === null || Number(value.toFixed(2)) === value, 'Height can have up to 2 decimal places.'),
+  lowStockAmount: z.number().int().nonnegative().nullable(), position: z.number().int().nullable(),
+  backordersAllowed: z.boolean(), published: z.boolean(), featured: z.boolean(), allowReviews: z.boolean(),
 })
 
-export const updateProductSchema = createProductSchema.partial()
+const productNullableText = z.string().nullable()
+const productJsonObjectText = z.string().superRefine((value, context) => {
+  if (!value.trim()) return
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      context.addIssue({ code: 'custom', message: 'Enter a JSON object or leave blank.' })
+    }
+  } catch {
+    context.addIssue({ code: 'custom', message: 'Enter valid JSON.' })
+  }
+})
+const productOptionalMeasurement = (decimalPlaces: number) => z.number().finite().positive().nullable().refine(
+  (value) => value === null || Number(value.toFixed(decimalPlaces)) === value,
+  `Measurement can have up to ${decimalPlaces} decimal places.`,
+)
+const productHttpImageUrl = z.string().refine(
+  (value) => value === '' || (z.url().safeParse(value).success && /^https?:\/\//i.test(value)),
+  'Image URL must be a valid HTTP or HTTPS URL.',
+)
+
+export const updateProductSchema = z.object({
+  expectedUpdatedAt: z.string().datetime(),
+  name: z.string().trim().min(1, 'Product name is required.').max(255),
+  sku: z.string().trim().min(1, 'SKU is required.').max(128),
+  categoryId: z.string(),
+  slug: productNullableText,
+  description: productNullableText,
+  shortDescription: productNullableText,
+  latinName: productNullableText,
+  potSize: productNullableText,
+  height: productNullableText,
+  unitOfMeasure: productNullableText,
+  shape: productNullableText,
+  origin: productNullableText,
+  colorType: productNullableText,
+  potType: productNullableText,
+  imageUrl: productHttpImageUrl,
+  regularPrice: z.number().finite().nonnegative().refine((value) => Number(value.toFixed(2)) === value, 'Price can have up to 2 decimal places.'),
+  salePrice: z.number().finite().nonnegative().nullable().refine((value) => value === null || Number(value.toFixed(2)) === value, 'Sale price can have up to 2 decimal places.'),
+  lowStockAmount: z.number().int().nonnegative().nullable(),
+  backordersAllowed: z.boolean(),
+  published: z.boolean(),
+  featured: z.boolean(),
+  catalogVisibility: z.enum(['visible', 'hidden', '__default__']),
+  tags: productNullableText,
+  brand: productNullableText,
+  weightKg: productOptionalMeasurement(3),
+  lengthCm: productOptionalMeasurement(2),
+  widthCm: productOptionalMeasurement(2),
+  heightCm: productOptionalMeasurement(2),
+  attributesJson: productJsonObjectText,
+  metaJson: productJsonObjectText,
+  position: z.number().int().nullable(),
+  allowReviews: z.boolean(),
+  purchaseNote: productNullableText,
+  shippingClass: productNullableText,
+})
+
+export const updateProductCostingSchema = z.object({
+  expectedUpdatedAt: z.string().datetime(),
+  costPrice: z.number().finite().nonnegative().nullable(),
+  sellingPrice: z.number().finite().nonnegative().nullable(),
+}).strict()
 
 export const stockAdjustmentSchema = z.object({
   delta: z.number().int(),
@@ -127,6 +199,7 @@ export type UpdateUserFormValues = z.infer<typeof updateUserSchema>
 export type ResetUserPasswordFormValues = z.infer<typeof resetUserPasswordSchema>
 export type CreateProductFormValues = z.infer<typeof createProductSchema>
 export type UpdateProductFormValues = z.infer<typeof updateProductSchema>
+export type UpdateProductCostingFormValues = z.infer<typeof updateProductCostingSchema>
 export type StockAdjustmentFormValues = z.infer<typeof stockAdjustmentSchema>
 export type CreateCategoryFormValues = z.infer<typeof createCategorySchema>
 export type CreateProjectFormValues = z.infer<typeof createProjectSchema>

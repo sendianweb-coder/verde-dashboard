@@ -25,14 +25,11 @@ export interface NavItem {
   inactivePaths?: string[]
 }
 
-export const APP_NAME = import.meta.env.VITE_APP_NAME || 'Verde Support App'
-
 export const NAV_ITEMS: Record<UserRole, NavItem[]> = {
   ADMIN: [
     { label: 'Dashboard', path: '/admin/dashboard', icon: Home },
     { label: 'Users', path: '/admin/users', icon: Users },
     { label: 'Products', path: '/admin/products', icon: Package },
-    { label: 'Inventory Excel', path: '/admin/inventory-grid', icon: Boxes },
     { label: 'Projects', path: '/admin/projects', icon: FolderKanban },
     { label: 'New Request', path: '/admin/requests/new', icon: PlusCircle },
     { label: 'Requests', path: '/admin/requests', icon: ClipboardList, inactivePaths: ['/admin/requests/new'] },
@@ -58,6 +55,7 @@ export const NAV_ITEMS: Record<UserRole, NavItem[]> = {
     { label: 'Orders', path: '/employee/orders', icon: Receipt },
   ],
   ACCOUNTANT: [
+    { label: 'Projects', path: '/accountant/projects', icon: FolderKanban },
     { label: 'Accounts', path: '/accounts', icon: Landmark },
     { label: 'Chart of Accounts', path: '/accounts/chart', icon: BookOpen },
     { label: 'Journal', path: '/accounts/journal', icon: ClipboardList },

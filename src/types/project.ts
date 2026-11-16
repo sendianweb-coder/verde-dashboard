@@ -33,6 +33,7 @@ export interface Project {
   createdBy: ProjectUserSummary | null
   assignments: ProjectAssignment[]
   isActive: boolean
+  transferTrackingStartedAt: string | null
   createdAt: string
   updatedAt: string
 }
@@ -49,7 +50,7 @@ export interface ProjectProductSummary {
   productName: string
   sku: string
   requestedQuantity: number
-  currentStockQuantity: number
+  currentTotalQuantity: number
   currentReservedQuantity: number
   currentAvailableQuantity: number
   currentRequestStatus: RequestStatus | null

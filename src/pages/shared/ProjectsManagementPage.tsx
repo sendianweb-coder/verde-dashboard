@@ -301,6 +301,18 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
       {
         id: 'actions',
         cell: ({ row }) => (
+          <div className="flex items-center justify-end gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-8"
+              aria-label={`View ${row.original.name}`}
+              title="View project"
+              onClick={() => navigate(`${projectDetailBasePath}/${row.original.id}`)}
+            >
+              <Eye className="size-4" />
+            </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button type="button" variant="ghost" size="icon" className="size-8" aria-label="Open project actions">
@@ -342,6 +354,7 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
               ) : null}
             </DropdownMenuContent>
           </DropdownMenu>
+          </div>
         ),
       },
     ],

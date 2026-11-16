@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { changePassword, getMe, login, logout as logoutApi } from '@/api/auth.api'
 import { roleRoutes } from '@/routes/roleRoutes'
@@ -15,10 +15,12 @@ export function useCurrentUser() {
 
 export function useLogin() {
   const setSession = useAuthStore((state) => state.setSession)
+  const queryClient = useQueryClient()
 
   return useMutation({
     mutationFn: (payload: LoginPayload) => login(payload),
     onSuccess: (response) => {
+      queryClient.clear()
       setSession(response.user, response.token)
     },
   })
@@ -26,10 +28,14 @@ export function useLogin() {
 
 export function useLogout() {
   const clearAuth = useAuthStore((state) => state.clearAuth)
+  const queryClient = useQueryClient()
 
   return useMutation({
     mutationFn: () => logoutApi(),
-    onSettled: clearAuth,
+    onSettled: () => {
+      queryClient.clear()
+      clearAuth()
+    },
   })
 }
 

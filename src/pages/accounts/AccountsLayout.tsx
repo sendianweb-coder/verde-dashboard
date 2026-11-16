@@ -2,6 +2,9 @@ import { Link, NavLink, Outlet } from 'react-router-dom'
 
 import { cn } from '@/lib/utils'
 import { useAccountsAccess } from './useAccountsAccess'
+import { useRuntimeSettings } from '@/hooks/useSettings'
+import { Button } from '@/components/ui/button'
+import { getErrorMessage } from '@/lib/errors'
 
 const allTabs = [
   { label: 'Overview', to: '/accounts', end: true },
@@ -16,6 +19,9 @@ const allTabs = [
 export function AccountsLayout() {
   const { canManage } = useAccountsAccess()
   const tabs = allTabs.filter((tab) => canManage || !tab.manageOnly)
+  const runtime = useRuntimeSettings()
+  if (!runtime.data) return <div role="status" className="space-y-3"><p>{runtime.isError ? getErrorMessage(runtime.error) : 'Loading accounting settings…'}</p>{runtime.isError ? <Button variant="secondary" onClick={() => void runtime.refetch()}>Try again</Button> : null}</div>
+  if (!runtime.data.accountingEnabled) return <section className="rounded-xl border border-border bg-surface-raised p-6"><h1 className="text-xl font-semibold">Accounting is disabled</h1><p className="mt-2 text-sm text-text-secondary">Existing records have not been deleted. An administrator can enable accounting in Settings.</p></section>
 
   return (
     <div className="space-y-5">
@@ -46,7 +52,7 @@ export function AccountsLayout() {
       <Outlet />
 
       <p className="pt-2 text-xs text-text-muted">
-        Figures are derived from posted journal entries. <Link className="underline" to="/accounts/reports">Reconcile with reports</Link>.
+        Ledger currency: {runtime.data.ledgerCurrency}. Accounting timezone: {runtime.data.accounting?.timezone}. Figures are derived from posted journal entries. <Link className="underline" to="/accounts/reports">Reconcile with reports</Link>.
       </p>
     </div>
   )
