@@ -113,13 +113,27 @@ export interface InventoryWorkbookImageUploadResult {
 export interface CreateInventoryGridProductBody {
   sku: string
   name: string
+  price?: number
+  totalQuantity?: number
   latinName?: string | null
   potSize?: string | null
   height?: string | null
-  price?: number
-  totalQuantity?: number
+  unitOfMeasure?: string | null
+  shape?: string | null
+  origin?: string | null
+  colorType?: string | null
+  variety?: string | null
+  grade?: string | null
+  potType?: string | null
+  supplierName?: string | null
+  salePrice?: number | null
+  costPrice?: number | null
   imageUrl?: string | null
   published?: boolean
+  featured?: boolean
+  catalogVisibility?: string | null
+  tags?: string | null
+  brand?: string | null
   imageUploadPending?: boolean
 }
 
@@ -142,8 +156,15 @@ export interface UploadInventoryGridProductImagePayload {
   image: File
 }
 
+export interface UploadStagedInventoryImageProgress {
+  loaded: number
+  total?: number
+  progress?: number
+}
+
 export interface UploadStagedInventoryImagePayload {
   image: File
+  onProgress?: (progress: UploadStagedInventoryImageProgress) => void
 }
 
 export interface StagedInventoryImageUploadResult {
@@ -168,13 +189,27 @@ export type InventoryWorkbookFieldValue = string | number | boolean | null
 export type InventoryWorkbookWritableField =
   | 'sku'
   | 'name'
+  | 'price'
+  | 'totalQuantity'
   | 'latinName'
   | 'potSize'
   | 'height'
-  | 'price'
-  | 'totalQuantity'
+  | 'unitOfMeasure'
+  | 'shape'
+  | 'origin'
+  | 'colorType'
+  | 'variety'
+  | 'grade'
+  | 'potType'
+  | 'supplierName'
+  | 'salePrice'
   | 'imageUrl'
   | 'published'
+  | 'featured'
+  | 'catalogVisibility'
+  | 'tags'
+  | 'brand'
+  | 'costPrice'
 
 export interface InventoryWorkbookFieldPatch {
   oldValue?: InventoryWorkbookFieldValue

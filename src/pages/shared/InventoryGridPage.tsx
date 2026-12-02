@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import enUS from '@univerjs/preset-sheets-core/locales/en-US'
 import { createUniver, LocaleType } from '@univerjs/presets'
 import type { IWorkbookData } from '@univerjs/presets'
-import { AlertCircle, CheckCircle2, Maximize2, Minimize2, RefreshCw, Save, Trash2, Upload } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Columns3, Maximize2, Minimize2, RefreshCw, Save, Trash2, Upload } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -32,7 +32,7 @@ import {
 } from '@/hooks/useInventoryWorkbook'
 import { getErrorMessage } from '@/lib/errors'
 import { getWorkbookRefreshMode } from '@/lib/inventoryGrid/refreshPolicy'
-import { useRuntimeSettings } from '@/hooks/useSettings'
+import { useRuntimeSettings, useUpdateSettings } from '@/hooks/useSettings'
 import { getRuntimePreferences } from '@/lib/runtimePreferences'
 import {
   drawInventoryDateTime,
@@ -67,21 +67,25 @@ import type {
   UniverCellPrimitive,
   UniverWorkbookSnapshot,
 } from '@/types/inventoryWorkbook'
+import type { InventoryWorkbookOptionalColumnKey } from '@/types/settings'
 
 const AUTOSAVE_DEBOUNCE_MS = 2_000
 const ARCHIVE_TOOLBAR_COMMAND_ID = 'verde.inventory.archive-product'
 
 const writableFieldKeys = new Set<InventoryWorkbookWritableField>([
-  'sku',
-  'name',
-  'latinName',
-  'potSize',
-  'height',
-  'price',
-  'totalQuantity',
-  'imageUrl',
-  'published',
+  'sku', 'name', 'price', 'totalQuantity', 'latinName', 'potSize', 'height', 'unitOfMeasure', 'shape', 'origin', 'colorType',
+  'variety', 'grade', 'potType', 'supplierName', 'salePrice', 'imageUrl', 'published', 'featured', 'catalogVisibility', 'tags', 'brand', 'costPrice',
 ])
+
+const workbookColumnOptions: Array<{ key: InventoryWorkbookOptionalColumnKey; label: string }> = [
+  { key: 'latinName', label: 'Latin name' }, { key: 'potSize', label: 'Pot size' }, { key: 'height', label: 'Height' },
+  { key: 'unitOfMeasure', label: 'UOM' }, { key: 'shape', label: 'Shape' }, { key: 'origin', label: 'Origin' },
+  { key: 'colorType', label: 'Color' }, { key: 'variety', label: 'Variety' }, { key: 'grade', label: 'Grade' },
+  { key: 'potType', label: 'Pot type' }, { key: 'supplierName', label: 'Supplier' }, { key: 'salePrice', label: 'Sale price' },
+  { key: 'imageUrl', label: 'Image' }, { key: 'published', label: 'Published' }, { key: 'featured', label: 'Featured' },
+  { key: 'catalogVisibility', label: 'Website visibility' }, { key: 'tags', label: 'Tags' }, { key: 'brand', label: 'Brand' },
+  { key: 'costPrice', label: 'Cost price (admin only)' },
+]
 
 function InventoryGridLoadingState() {
   return (
@@ -272,11 +276,11 @@ const normalizeWorkbookCellValue = (key: string, value: UniverCellPrimitive | un
     return isBlank(value) ? '' : String(value).trim()
   }
 
-  if (['latinName', 'potSize', 'height', 'imageUrl'].includes(key)) {
+  if (['latinName', 'potSize', 'height', 'unitOfMeasure', 'shape', 'origin', 'colorType', 'variety', 'grade', 'potType', 'supplierName', 'catalogVisibility', 'tags', 'brand', 'imageUrl'].includes(key)) {
     return isBlank(value) ? null : String(value).trim()
   }
 
-  if (key === 'price') {
+  if (['price', 'salePrice', 'costPrice'].includes(key)) {
     return isBlank(value) ? Number.NaN : Number(value)
   }
 
@@ -284,7 +288,7 @@ const normalizeWorkbookCellValue = (key: string, value: UniverCellPrimitive | un
     return isBlank(value) ? Number.NaN : Math.trunc(Number(value))
   }
 
-  if (key === 'published') {
+  if (key === 'published' || key === 'featured') {
     if (typeof value === 'boolean') return value
     if (typeof value === 'number') return value === 1
     if (typeof value === 'string') return ['true', '1', 'yes', 'y', 'on'].includes(value.trim().toLowerCase())
@@ -379,6 +383,12 @@ const buildDraftProductBody = (
   const price = valueFor('price')
   const totalQuantity = valueFor('totalQuantity')
   const imageUrl = valueFor('imageUrl')
+  const optionalValues = Object.fromEntries(
+    sheet.columns
+      .filter((column) => column.key !== 'sku' && column.key !== 'name' && column.key !== 'price' && column.key !== 'totalQuantity' && column.key !== 'updatedAt')
+      .map((column) => [column.key, valueFor(column.key as InventoryWorkbookWritableField)])
+      .filter(([, value]) => value !== undefined && value !== null && value !== ''),
+  ) as Partial<CreateInventoryGridProductBody>
 
   if (typeof sku !== 'string' || !sku) return { error: 'SKU is required.' }
   if (typeof name !== 'string' || !name) return { error: 'Name is required.' }
@@ -389,15 +399,12 @@ const buildDraftProductBody = (
 
   return {
     body: {
+      ...optionalValues,
       sku,
       name,
-      latinName: valueFor('latinName') as string | null | undefined,
-      potSize: valueFor('potSize') as string | null | undefined,
-      height: valueFor('height') as string | null | undefined,
       ...(typeof price === 'number' ? { price } : {}),
       ...(typeof totalQuantity === 'number' ? { totalQuantity } : {}),
       ...(typeof imageUrl === 'string' ? { imageUrl } : {}),
-      published: Boolean(valueFor('published')),
     },
   }
 }
@@ -473,6 +480,7 @@ export function InventoryGridPage() {
   const manualSaveInFlightRef = useRef(false)
   const refreshInFlightRef = useRef(false)
   const autoRefreshAttemptedRef = useRef(false)
+  const runtimeVersionRef = useRef<number | undefined>(undefined)
   const inventoryWorkbookQuery = useInventoryWorkbook()
   const saveWorkbookChangesMutation = useSaveInventoryWorkbookChanges()
   const archiveInventoryWorkbookRowMutation = useArchiveInventoryWorkbookRow()
@@ -480,6 +488,7 @@ export function InventoryGridPage() {
   const uploadStagedInventoryImageMutation = useUploadStagedInventoryImage()
   const createInventoryGridCategoryMutation = useCreateInventoryGridCategory()
   const uploadInventoryWorkbookImageMutation = useUploadInventoryWorkbookImage()
+  const updateSettingsMutation = useUpdateSettings()
   const currentUserRole = useAuthStore((state) => state.role)
   const [dirtyRows, setDirtyRows] = useState<DirtyRows>(() => new Map())
   const [saveResult, setSaveResult] = useState<InventoryWorkbookChangesResponse | null>(null)
@@ -489,6 +498,8 @@ export function InventoryGridPage() {
   const [draftSaveResults, setDraftSaveResults] = useState<DraftSaveResult[]>([])
   const [archiveTarget, setArchiveTarget] = useState<ArchiveTarget | null>(null)
   const [isCreateCategoryOpen, setIsCreateCategoryOpen] = useState(false)
+  const [isColumnPickerOpen, setIsColumnPickerOpen] = useState(false)
+  const [selectedWorkbookColumns, setSelectedWorkbookColumns] = useState<InventoryWorkbookOptionalColumnKey[]>([])
   const [newCategoryName, setNewCategoryName] = useState('')
   const [newCategoryDescription, setNewCategoryDescription] = useState('')
   const [stagedImageUploadCount, setStagedImageUploadCount] = useState(0)
@@ -1425,13 +1436,25 @@ export function InventoryGridPage() {
       workbookSourceRef.current = undefined
       imagePreviewCacheRef.current.clear()
       clearDraftRows()
-      queryClient.setQueryData(inventoryWorkbookQueryKeys.all, latest)
+      queryClient.setQueryData(inventoryWorkbookQueryKeys.workbook(currentUserRole), latest)
       setNeedsWorkbookRefresh(false)
     } catch (error) {
       setRefreshError(getErrorMessage(error, { context: 'load' }))
       throw error
     }
-  }, [clearDraftRows, isSaving, queryClient])
+  }, [clearDraftRows, currentUserRole, isSaving, queryClient])
+
+  useEffect(() => {
+    const version = runtime.data?.version
+    if (version === undefined) return
+    if (runtimeVersionRef.current === undefined) {
+      runtimeVersionRef.current = version
+      return
+    }
+    if (runtimeVersionRef.current === version) return
+    runtimeVersionRef.current = version
+    setNeedsWorkbookRefresh(true)
+  }, [runtime.data?.version])
 
   useEffect(() => {
     if (!workbookData || !workbookNeedsRefresh) {
@@ -1497,6 +1520,35 @@ export function InventoryGridPage() {
             ? 'Out of date'
             : 'Saved'
 
+  const openColumnPicker = () => {
+    setSelectedWorkbookColumns(runtime.data?.general.inventoryWorkbookColumns ?? [])
+    setIsColumnPickerOpen(true)
+  }
+
+  const saveWorkbookColumns = async () => {
+    if (!runtime.data) return
+    try {
+      await updateSettingsMutation.mutateAsync({
+        section: 'general',
+        payload: {
+          version: runtime.data.version,
+          values: { ...runtime.data.general, inventoryWorkbookColumns: selectedWorkbookColumns },
+          acknowledgeImpact: false,
+        },
+      })
+      setIsColumnPickerOpen(false)
+      const refreshed = await inventoryWorkbookQuery.refetch()
+      if (refreshed.isError) {
+        setNeedsWorkbookRefresh(true)
+        toast.warning('Workbook columns were saved, but the sheet could not refresh. Reload latest to see the new layout.')
+        return
+      }
+      toast.success('Workbook columns saved for all users.')
+    } catch (error) {
+      toast.error(getErrorMessage(error, { context: 'update' }))
+    }
+  }
+
   return (
     <section className="space-y-6">
       <PageHeader
@@ -1504,6 +1556,18 @@ export function InventoryGridPage() {
         subtitle="Edit inventory values, then click Save. Changes are validated server-side before updating stock. Use the sheet tabs below to switch categories."
         action={
           <div className="flex flex-wrap items-center gap-2">
+            {currentUserRole === 'ADMIN' ? (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={!runtime.data || hasClientWork || isSaving || inventoryWorkbookQuery.isFetching || updateSettingsMutation.isPending}
+                title={hasClientWork ? 'Save or resolve workbook changes before changing columns.' : 'Choose the columns shown to every workbook user'}
+                onClick={openColumnPicker}
+              >
+                <Columns3 className="size-4" />
+                Columns
+              </Button>
+            ) : null}
             {currentUserRole === 'ADMIN' ? (
               <Button
                 type="button"
@@ -1613,6 +1677,43 @@ export function InventoryGridPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {currentUserRole === 'ADMIN' ? (
+        <Dialog open={isColumnPickerOpen} onOpenChange={setIsColumnPickerOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Workbook columns</DialogTitle>
+              <DialogDescription>Choose optional Product fields for every Inventory Workbook user. SKU, Name, Price, Total Quantity, and Updated At always remain visible.</DialogDescription>
+            </DialogHeader>
+            <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void saveWorkbookColumns() }}>
+              <fieldset disabled={updateSettingsMutation.isPending} className="grid max-h-[55dvh] grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2">
+                <legend className="sr-only">Optional workbook columns</legend>
+                {workbookColumnOptions.map((column) => {
+                  const checked = selectedWorkbookColumns.includes(column.key)
+                  return (
+                    <label key={column.key} className="flex min-h-11 items-center gap-2 rounded-lg border border-border bg-background px-3 text-sm text-text-primary">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(event) => setSelectedWorkbookColumns((current) => event.target.checked
+                          ? [...current, column.key]
+                          : current.filter((key) => key !== column.key))}
+                      />
+                      {column.label}
+                    </label>
+                  )
+                })}
+              </fieldset>
+              <DialogFormActions
+                isSubmitting={updateSettingsMutation.isPending}
+                submitLabel="Save columns"
+                submittingLabel="Saving..."
+                onCancel={() => setIsColumnPickerOpen(false)}
+              />
+            </form>
+          </DialogContent>
+        </Dialog>
+      ) : null}
 
       {currentUserRole === 'ADMIN' ? (
       <Dialog

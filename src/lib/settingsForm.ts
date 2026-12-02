@@ -3,7 +3,15 @@ import type { SecretPatch, SettingsData, SettingsSection } from '@/types/setting
 
 const url = z.union([z.literal(''), z.string().url('Enter a complete website address')])
 export const settingsFormSchema = z.object({
-  general: z.object({ appName: z.string().trim().min(1, 'Enter an application name').max(100), liveUpdates: z.boolean(), inventoryAutosave: z.boolean() }),
+  general: z.object({
+    appName: z.string().trim().min(1, 'Enter an application name').max(100),
+    liveUpdates: z.boolean(),
+    inventoryAutosave: z.boolean(),
+    inventoryWorkbookColumns: z.array(z.enum([
+      'latinName', 'potSize', 'height', 'unitOfMeasure', 'shape', 'origin', 'colorType', 'variety', 'grade', 'potType', 'supplierName',
+      'salePrice', 'imageUrl', 'published', 'featured', 'catalogVisibility', 'tags', 'brand', 'costPrice',
+    ])).max(19),
+  }),
   accounting: z.object({ enabled: z.boolean(), autoInvoice: z.boolean(), strictPosting: z.boolean(), defaultCurrency: z.string().regex(/^[A-Z]{3}$/, 'Use three uppercase letters'), defaultTaxRate: z.string().regex(/^\d+(\.\d{1,4})?$/, 'Enter a percentage').refine((value) => Number(value) <= 100, 'Tax cannot exceed 100%'), paymentTermsDays: z.number().int().min(0).max(3650), timezone: z.string().refine((zone) => { try { new Intl.DateTimeFormat('en-US', { timeZone: zone }); return true } catch { return false } }, 'Choose a valid timezone') }),
   connections: z.object({ storeUrl: url, mediaUsername: z.string().max(191), productSync: z.boolean() }),
   access: z.object({ sessionSeconds: z.number().int().min(900, 'Use at least 15 minutes').max(2592000, 'Use at most 30 days'), errorEndpoint: url }),

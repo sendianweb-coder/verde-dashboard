@@ -1,5 +1,6 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { toast } from 'sonner'
 import {
   AlertCircle,
   ArrowLeft,
@@ -29,6 +30,7 @@ import {
   useDownloadInventoryImportErrors,
   useInventoryImportJob,
   useInventoryImportRows,
+  useInventoryImportSourceRows,
   usePreviewInventoryWorkbookImport,
   useRetryInventoryWorkbookImport,
   useUploadInventoryImportImages,
@@ -59,6 +61,7 @@ interface SheetState {
   categoryId: string
   newCategoryName: string
   mappings: Record<ImportField, MappingChoice>
+  visibleFields: ImportField[]
   priceFormat: 'plain' | 'currency'
   nameFallbackColumnIndex: number
   /** Columns that contain embedded pictures (not URLs) in this sheet. */
@@ -76,7 +79,8 @@ interface FieldDefinition {
   label: string
   required: boolean
   constantAllowed: boolean
-  constantType: 'text' | 'number' | 'integer' | 'boolean'
+  constantType: 'text' | 'number' | 'integer' | 'boolean' | 'enum'
+  maxDecimals?: number
 }
 
 const FIELDS: FieldDefinition[] = [
@@ -85,22 +89,51 @@ const FIELDS: FieldDefinition[] = [
   { key: 'latinName', label: 'Latin Name', required: false, constantAllowed: true, constantType: 'text' },
   { key: 'potSize', label: 'Pot Size', required: false, constantAllowed: true, constantType: 'text' },
   { key: 'height', label: 'Height', required: false, constantAllowed: true, constantType: 'text' },
-  { key: 'price', label: 'Price', required: true, constantAllowed: true, constantType: 'number' },
+  { key: 'unitOfMeasure', label: 'Unit of Measure', required: false, constantAllowed: true, constantType: 'text' },
+  { key: 'shape', label: 'Shape', required: false, constantAllowed: true, constantType: 'text' },
+  { key: 'origin', label: 'Origin', required: false, constantAllowed: true, constantType: 'text' },
+  { key: 'colorType', label: 'Color Type', required: false, constantAllowed: true, constantType: 'text' },
+  { key: 'variety', label: 'Variety', required: false, constantAllowed: true, constantType: 'text' },
+  { key: 'grade', label: 'Grade', required: false, constantAllowed: true, constantType: 'text' },
+  { key: 'potType', label: 'Pot Type', required: false, constantAllowed: true, constantType: 'text' },
+  { key: 'supplierName', label: 'Supplier', required: false, constantAllowed: true, constantType: 'text' },
+  { key: 'description', label: 'Description', required: false, constantAllowed: true, constantType: 'text' },
+  { key: 'shortDescription', label: 'Short Description', required: false, constantAllowed: true, constantType: 'text' },
+  { key: 'price', label: 'Price', required: true, constantAllowed: true, constantType: 'number', maxDecimals: 2 },
+  { key: 'salePrice', label: 'Sale Price', required: false, constantAllowed: true, constantType: 'number', maxDecimals: 2 },
+  { key: 'costPrice', label: 'Cost Price', required: false, constantAllowed: true, constantType: 'number', maxDecimals: 4 },
+  { key: 'sellingPrice', label: 'Selling Price', required: false, constantAllowed: true, constantType: 'number', maxDecimals: 4 },
   { key: 'totalQuantity', label: 'Total Qty', required: true, constantAllowed: true, constantType: 'integer' },
-  { key: 'imageUrl', label: 'Image URL (URLs only)', required: false, constantAllowed: true, constantType: 'text' },
+  { key: 'lowStockAmount', label: 'Low Stock Amount', required: false, constantAllowed: true, constantType: 'integer' },
+  { key: 'backordersAllowed', label: 'Allow Backorders', required: false, constantAllowed: true, constantType: 'boolean' },
   { key: 'published', label: 'Published', required: false, constantAllowed: true, constantType: 'boolean' },
+  { key: 'featured', label: 'Featured', required: false, constantAllowed: true, constantType: 'boolean' },
+  { key: 'catalogVisibility', label: 'Catalog Visibility', required: false, constantAllowed: true, constantType: 'enum' },
+  { key: 'tags', label: 'Tags', required: false, constantAllowed: true, constantType: 'text' },
+  { key: 'brand', label: 'Brand', required: false, constantAllowed: true, constantType: 'text' },
+  { key: 'weightKg', label: 'Weight (kg)', required: false, constantAllowed: true, constantType: 'number', maxDecimals: 3 },
+  { key: 'lengthCm', label: 'Length (cm)', required: false, constantAllowed: true, constantType: 'number', maxDecimals: 2 },
+  { key: 'widthCm', label: 'Width (cm)', required: false, constantAllowed: true, constantType: 'number', maxDecimals: 2 },
+  { key: 'heightCm', label: 'Height (cm)', required: false, constantAllowed: true, constantType: 'number', maxDecimals: 2 },
+  { key: 'position', label: 'Position', required: false, constantAllowed: true, constantType: 'integer' },
+  { key: 'allowReviews', label: 'Allow Reviews', required: false, constantAllowed: true, constantType: 'boolean' },
+  { key: 'purchaseNote', label: 'Purchase Note', required: false, constantAllowed: true, constantType: 'text' },
+  { key: 'shippingClass', label: 'Shipping Class', required: false, constantAllowed: true, constantType: 'text' },
+  { key: 'imageUrl', label: 'Image URL (URLs only)', required: false, constantAllowed: true, constantType: 'text' },
 ]
 
+const CORE_FIELD_KEYS: ImportField[] = ['sku', 'name', 'latinName', 'potSize', 'height', 'price', 'totalQuantity', 'imageUrl', 'published']
+
 const HEADER_ALIASES: Record<ImportField, string[]> = {
-  sku: ['sku'],
-  name: ['name'],
-  latinName: ['latin name'],
-  potSize: ['pot size'],
-  height: ['height'],
-  price: ['price'],
-  totalQuantity: ['total qty', 'total quantity'],
-  imageUrl: ['image'],
-  published: ['published'],
+  sku: ['sku', 'item code'], name: ['name', 'common name'], latinName: ['latin name'], potSize: ['pot size', 'pot size (cm/l)'],
+  height: ['height', 'plant height (cm)', 'total plant height (cm)'], unitOfMeasure: ['unit of measure'], shape: ['shape'],
+  origin: ['origin', 'origin (local/imported/nursery)'], colorType: ['color type'], variety: ['variety'], grade: ['grade'],
+  potType: ['pot type'], supplierName: ['supplier', 'supplier / source'], description: ['description'], shortDescription: ['short description'],
+  price: ['price', 'selling price (qr)'], salePrice: ['sale price'], costPrice: ['cost price', 'purchase cost (qr)'], sellingPrice: ['selling price'],
+  totalQuantity: ['total qty', 'total quantity', 'qty available'], lowStockAmount: ['low stock amount'], backordersAllowed: ['allow backorders'],
+  published: ['published'], featured: ['featured'], catalogVisibility: ['catalog visibility'], tags: ['tags'], brand: ['brand'],
+  weightKg: ['weight (kg)'], lengthCm: ['length (cm)'], widthCm: ['width (cm)'], heightCm: ['height (cm)'], position: ['position'],
+  allowReviews: ['allow reviews'], purchaseNote: ['purchase note'], shippingClass: ['shipping class'], imageUrl: ['image', 'image url'],
 }
 
 const normalizeHeader = (value: string) => value.trim().toLowerCase()
@@ -189,6 +222,7 @@ const makeSheetState = (
     categoryId: exactCategory?.id ?? '',
     newCategoryName: sheet.name,
     mappings,
+    visibleFields: CORE_FIELD_KEYS,
     priceFormat: detectPriceFormat(sheet, mappings),
     nameFallbackColumnIndex: detectNameFallback(sheet, mappings),
     embeddedPhotoColumns,
@@ -209,8 +243,14 @@ const parseConstant = (
     return { ok: false, message: 'Use true or false.' }
   }
 
+  if (definition.constantType === 'enum') {
+    if (value === 'visible' || value === 'hidden') return { ok: true, value }
+    return { ok: false, message: 'Use visible or hidden.' }
+  }
+
   if (definition.constantType === 'number' || definition.constantType === 'integer') {
-    const pattern = definition.constantType === 'integer' ? /^\d+$/ : /^\d+(\.\d{1,2})?$/
+    const decimalPlaces = definition.maxDecimals ?? 2
+    const pattern = definition.constantType === 'integer' ? /^\d+$/ : new RegExp(`^\\d+(?:\\.\\d{1,${decimalPlaces}})?$`)
     if (!pattern.test(value)) {
       return {
         ok: false,
@@ -477,15 +517,18 @@ const MappingRow = ({
       </td>
       <td className="px-3 py-2">
         {choice.mode === 'constant' ? (
-          definition.constantType === 'boolean' ? (
+          definition.constantType === 'boolean' || definition.constantType === 'enum' ? (
             <select
               className="h-9 w-full rounded-lg border border-border bg-background px-2 text-sm text-text-primary shadow-sm transition-colors duration-fast focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
               value={choice.value}
               onChange={(event) => onChange({ mode: 'constant', value: event.target.value })}
               aria-label={`${sheet.name} ${definition.label} constant value`}
             >
-              <option value="false">false</option>
-              <option value="true">true</option>
+              {definition.constantType === 'boolean' ? (
+                <><option value="false">false</option><option value="true">true</option></>
+              ) : (
+                <><option value="visible">visible</option><option value="hidden">hidden</option></>
+              )}
             </select>
           ) : (
             <Input
@@ -513,6 +556,11 @@ const MappingTable = ({
   state: SheetState
   onMappingChange: (field: ImportField, next: MappingChoice) => void
 }) => (
+  // Resumed sessions from before the field picker retain the core view.
+  // Mappings are still preserved and can be re-added without data loss.
+  (() => {
+    const visibleFields = state.visibleFields ?? CORE_FIELD_KEYS
+    return (
   <div className="overflow-x-auto rounded-lg border border-border">
     <table className="w-full min-w-[640px] text-sm">
       <thead className="bg-surface text-left text-xs uppercase tracking-wide text-text-secondary">
@@ -523,7 +571,7 @@ const MappingTable = ({
         </tr>
       </thead>
       <tbody>
-        {FIELDS.map((definition) => (
+        {FIELDS.filter((definition) => visibleFields.includes(definition.key)).map((definition) => (
           <MappingRow
             key={definition.key}
             definition={definition}
@@ -536,7 +584,24 @@ const MappingTable = ({
       </tbody>
     </table>
   </div>
+    )
+  })()
 )
+
+const EmbeddedPreviewImage = ({ file, remoteUrl, rowIndex }: { file?: File; remoteUrl?: string; rowIndex: number }) => {
+  const [localUrl, setLocalUrl] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => setLocalUrl(typeof reader.result === 'string' ? reader.result : null)
+    reader.readAsDataURL(file)
+    return () => reader.abort()
+  }, [file])
+
+  const src = file ? localUrl : remoteUrl
+  return src ? <img src={src} alt={`Embedded product photo for row ${rowIndex}`} className="size-16 rounded-md object-cover outline outline-1 outline-black/10 dark:outline-white/10" /> : <span className="text-text-secondary">Image unavailable</span>
+}
 
 const SampleTable = ({ sheet }: { sheet: UploadedSheet }) => {
   const rows = sheet.sampleRows.length > 0 ? sheet.sampleRows : []
@@ -637,9 +702,15 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
   const [sheetStates, setSheetStates] = useState<Record<number, SheetState>>(restoredState?.sheetStates ?? {})
   const [preview, setPreview] = useState<ImportPreviewSummary | null>(restoredState?.preview ?? null)
   const [skipInvalid, setSkipInvalid] = useState(false)
-  const [actionError, setActionError] = useState<string | null>(null)
+  const showActionError = (message: string) => {
+    toast.error(message, { closeButton: true, duration: Infinity })
+  }
   const [rowOffset, setRowOffset] = useState(0)
   const [rowStatus, setRowStatus] = useState<ImportRowStatus | ''>('')
+  const [previewSheetIndex, setPreviewSheetIndex] = useState<number | null>(() => {
+    const firstIncludedSheet = restoredState?.uploadResult.sheets.find((sheet) => restoredState.sheetStates[sheet.index]?.included)
+    return firstIncludedSheet?.index ?? null
+  })
   const [jobId, setJobId] = useState<string | null>(resumedJobId)
   const [extractedImages, setExtractedImages] = useState<PreparedImageUploadEntry[]>([])
   const [isDraggingFile, setIsDraggingFile] = useState(false)
@@ -649,7 +720,6 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
     uploaded: number
     reused: number
     failed: Array<{ fingerprint: string; code: string; message: string }>
-    stopped: boolean
   } | null>(null)
   const [prepareState, setPrepareState] = useState<{
     status: 'idle' | 'preparing' | 'prepared'
@@ -662,17 +732,36 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
   const previewMutation = usePreviewInventoryWorkbookImport(jobId)
   const commitMutation = useCommitInventoryWorkbookImport(jobId)
   const retryMutation = useRetryInventoryWorkbookImport(jobId)
-  const imagesMutation = useUploadInventoryImportImages(jobId)
+  const imagesMutation = useUploadInventoryImportImages()
   const errorsMutation = useDownloadInventoryImportErrors()
   const jobQuery = useInventoryImportJob(jobId, step === 4)
   const rowsQuery = useInventoryImportRows(
     jobId,
-    { offset: rowOffset, limit: 25, ...(rowStatus ? { status: rowStatus } : {}) },
+    {
+      offset: rowOffset,
+      limit: 25,
+      ...(rowStatus ? { status: rowStatus } : {}),
+      ...(step === 3 && previewSheetIndex !== null ? { sheetIndex: previewSheetIndex } : {}),
+    },
     Boolean(jobId) && (step === 3 || step === 4),
+  )
+  const sourceRowsQuery = useInventoryImportSourceRows(
+    jobId,
+    { sheetIndex: previewSheetIndex ?? undefined, status: rowStatus || undefined, offset: rowOffset, limit: 25 },
+    Boolean(jobId) && step === 3 && previewSheetIndex !== null,
   )
 
   const categories = categoriesQuery.data ?? []
   const sheets = useMemo(() => uploadResult?.sheets ?? [], [uploadResult])
+  const previewImageFiles = useMemo(() => {
+    const files: Record<string, File> = {}
+    for (const image of extractedImages) {
+      for (const assignment of image.assignments) {
+        files[`${assignment.sheetIndex}:${assignment.rowIndex}`] = image.file
+      }
+    }
+    return files
+  }, [extractedImages])
 
   const includedCount = useMemo(
     () => sheets.filter((sheet) => sheetStates[sheet.index]?.included).length,
@@ -684,6 +773,21 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
       ...current,
       [sheetIndex]: { ...current[sheetIndex], ...patch },
     }))
+  }, [])
+
+  const addVisibleField = useCallback((sheetIndex: number, field: ImportField) => {
+    setSheetStates((current) => {
+      const state = current[sheetIndex]
+      if (!state || (state.visibleFields ?? CORE_FIELD_KEYS).includes(field)) return current
+      return {
+        ...current,
+        [sheetIndex]: {
+          ...state,
+          visibleFields: [...(state.visibleFields ?? CORE_FIELD_KEYS), field],
+          mappings: { ...state.mappings, [field]: state.mappings[field] ?? { mode: 'skip' } },
+        },
+      }
+    })
   }, [])
 
   const updateMapping = useCallback(
@@ -704,20 +808,56 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
       return
     }
     if (!candidate.name.toLowerCase().endsWith('.xlsx')) {
-      setActionError('Choose an .xlsx workbook.')
+      showActionError('Choose an .xlsx workbook.')
       return
     }
-    setActionError(null)
     setFile(candidate)
     setPrepareState({ status: 'idle' })
   }
 
+  const uploadImagesInBackground = useCallback(async (targetJobId: string, entries: PreparedImageUploadEntry[]) => {
+    const nextState = {
+      total: entries.length,
+      done: 0,
+      uploaded: 0,
+      reused: 0,
+      failed: [] as Array<{ fingerprint: string; code: string; message: string }>,
+    }
+    setImageUpload(entries.length > 0 ? { ...nextState } : null)
+
+    const BATCH_SIZE = 10
+    for (let offset = 0; offset < entries.length; offset += BATCH_SIZE) {
+      const batch = entries.slice(offset, offset + BATCH_SIZE)
+      try {
+        const batchResult = await imagesMutation.mutateAsync({ jobId: targetJobId, entries: batch })
+        nextState.uploaded += batchResult.uploaded
+        nextState.reused += batchResult.reused
+        nextState.failed.push(...batchResult.failed.map((failure) => ({
+          fingerprint: failure.fingerprint,
+          code: failure.error.code,
+          message: failure.error.message,
+        })))
+      } catch (caught) {
+        const message = getErrorMessage(caught, {
+          context: 'create',
+          fallback: 'Photo upload failed for this batch.',
+        })
+        nextState.failed.push(...batch.map((entry) => ({
+          fingerprint: entry.fingerprint,
+          code: 'IMAGE_BATCH_FAILED',
+          message,
+        })))
+      }
+      nextState.done += batch.length
+      setImageUpload({ ...nextState })
+    }
+  }, [imagesMutation])
+
   const handleUpload = async () => {
     if (!file) {
-      setActionError('Choose an .xlsx workbook first.')
+      showActionError('Choose an .xlsx workbook first.')
       return
     }
-    setActionError(null)
     setPrepareState({ status: 'preparing' })
     try {
       const prepared = await prepareWorkbookUpload(file)
@@ -730,60 +870,6 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
       })
       const result = await uploadMutation.mutateAsync(prepared.file)
       setExtractedImages(prepared.images)
-
-      // Upload the extracted photos in batches before the mapping step: the
-      // ledger dedupes, failures never block the import, and retry is
-      // available on the results step.
-      const imageState = {
-        total: prepared.images.length,
-        done: 0,
-        uploaded: 0,
-        reused: 0,
-        failed: [] as Array<{ fingerprint: string; code: string; message: string }>,
-        stopped: false,
-      }
-      setImageUpload(prepared.images.length > 0 ? { ...imageState } : null)
-      if (prepared.images.length > 0) {
-        const BATCH_SIZE = 10
-        let consecutiveFailures = 0
-        for (let offset = 0; offset < prepared.images.length; offset += BATCH_SIZE) {
-          const batch = prepared.images.slice(offset, offset + BATCH_SIZE)
-          try {
-            const batchResult = await imagesMutation.mutateAsync(batch)
-            imageState.uploaded += batchResult.uploaded
-            imageState.reused += batchResult.reused
-            for (const failure of batchResult.failed) {
-              imageState.failed.push({ fingerprint: failure.fingerprint, code: failure.error.code, message: failure.error.message })
-            }
-            imageState.done = offset + batch.length
-            consecutiveFailures = batchResult.failed.length === batch.length ? consecutiveFailures + 1 : 0
-            if (batchResult.failed.length === batch.length && consecutiveFailures >= 3) {
-              imageState.stopped = true
-              imageState.done = prepared.images.length
-              break
-            }
-          } catch (caught) {
-            // A whole-batch failure (route missing, auth expired, upload
-            // rejected) must be visible and retryable, not silently ignored.
-            const message = getErrorMessage(caught, {
-              context: 'create',
-              fallback: 'Photo upload failed for this batch.',
-            })
-            for (const entry of batch) {
-              imageState.failed.push({ fingerprint: entry.fingerprint, code: 'IMAGE_BATCH_FAILED', message })
-            }
-            consecutiveFailures += 1
-            imageState.done = offset + batch.length
-            if (consecutiveFailures >= 3) {
-              imageState.stopped = true
-              imageState.done = prepared.images.length
-              break
-            }
-          }
-          setImageUpload({ ...imageState })
-        }
-        setImageUpload({ ...imageState })
-      }
 
       const embeddedBySheet = new Map<number, { columns: Set<number>; count: number }>()
       for (const image of prepared.images) {
@@ -817,20 +903,22 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
       setRowOffset(0)
       setRowStatus('')
       setStep(2)
+      // The job ID comes from the staged response. Passing it directly avoids
+      // routing image requests through stale React state and lets mapping begin immediately.
+      void uploadImagesInBackground(result.job.id, prepared.images)
     } catch (error) {
       setPrepareState({ status: 'idle' })
       setImageUpload(null)
-      setActionError(getErrorMessage(error, { context: 'create', fallback: 'Unable to prepare the workbook.' }))
+      showActionError(getErrorMessage(error, { context: 'create', fallback: 'Unable to prepare the workbook.' }))
     }
   }
 
   const handlePreview = async () => {
     const { request, error } = buildPreviewRequest(sheets, sheetStates)
     if (!request) {
-      setActionError(error ?? 'Check the mapping and try again.')
+      showActionError(error ?? 'Check the mapping and try again.')
       return
     }
-    setActionError(null)
     setRowOffset(0)
     setRowStatus('')
     try {
@@ -840,14 +928,15 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
         writeStoredWizardState({ jobId, uploadResult, sheetStates, preview: result })
       }
       setSkipInvalid(false)
+      setPreviewSheetIndex(request.sheets[0]?.sheetIndex ?? null)
       setStep(3)
     } catch (caught) {
-      setActionError(getErrorMessage(caught, { context: 'update', fallback: 'Unable to validate the workbook.' }))
+      showActionError(getErrorMessage(caught, { context: 'update', fallback: 'Unable to validate the workbook.' }))
     }
   }
 
   const handleRetryImages = async () => {
-    if (!preview) {
+    if (!jobId) {
       return
     }
     const failedFingerprints = new Set(imageUpload?.failed.map((item) => item.fingerprint) ?? [])
@@ -855,14 +944,13 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
     if (entries.length === 0) {
       return
     }
-    setActionError(null)
     try {
       let uploaded = 0
       const remainingFailures: Array<{ fingerprint: string; code: string; message: string }> = []
       const BATCH_SIZE = 10
       for (let offset = 0; offset < entries.length; offset += BATCH_SIZE) {
         const batch = entries.slice(offset, offset + BATCH_SIZE)
-        const result = await imagesMutation.mutateAsync(batch)
+        const result = await imagesMutation.mutateAsync({ jobId, entries: batch })
         uploaded += result.uploaded + result.reused
         for (const failure of result.failed) {
           remainingFailures.push({ fingerprint: failure.fingerprint, code: failure.error.code, message: failure.error.message })
@@ -874,7 +962,6 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
               ...current,
               uploaded: current.uploaded + uploaded,
               failed: remainingFailures,
-              stopped: false,
             }
           : current,
       )
@@ -884,7 +971,7 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
       )
       await jobQuery.refetch()
     } catch (caught) {
-      setActionError(getErrorMessage(caught, { context: 'update', fallback: 'Unable to retry the failed images.' }))
+      showActionError(getErrorMessage(caught, { context: 'update', fallback: 'Unable to retry the failed images.' }))
     }
   }
 
@@ -892,24 +979,26 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
     if (!preview) {
       return
     }
-    setActionError(null)
+    if (imageUpload && imageUpload.done < imageUpload.total) {
+      showActionError('Wait for the current photo uploads to finish before starting the import.')
+      return
+    }
     try {
       const job = await commitMutation.mutateAsync({ revision: preview.job.revision, skipInvalid })
       setJobId(job.id)
       setStep(4)
       clearStoredWizardState()
     } catch (caught) {
-      setActionError(getErrorMessage(caught, { context: 'create', fallback: 'Unable to start the import.' }))
+      showActionError(getErrorMessage(caught, { context: 'create', fallback: 'Unable to start the import.' }))
     }
   }
 
   const handleRetry = async () => {
-    setActionError(null)
     try {
       await retryMutation.mutateAsync()
       clearStoredWizardState()
     } catch (caught) {
-      setActionError(getErrorMessage(caught, { context: 'update', fallback: 'Unable to retry the import.' }))
+      showActionError(getErrorMessage(caught, { context: 'update', fallback: 'Unable to retry the import.' }))
     }
   }
 
@@ -920,9 +1009,9 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
     setSheetStates({})
     setPreview(null)
     setSkipInvalid(false)
-    setActionError(null)
     setRowOffset(0)
     setRowStatus('')
+    setPreviewSheetIndex(null)
     setJobId(null)
     setExtractedImages([])
     setImageUpload(null)
@@ -932,8 +1021,14 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
   }
 
   const job = jobQuery.data
-  const previewRows = rowsQuery.data?.rows ?? preview?.rows ?? []
+  const previewRows = useMemo(() => rowsQuery.data?.rows ?? preview?.rows ?? [], [rowsQuery.data?.rows, preview?.rows])
   const previewRowTotal = rowsQuery.data?.total ?? preview?.rows.length ?? 0
+  const previewSheet = sheets.find((sheet) => sheet.index === previewSheetIndex)
+  const sourcePreviewRows = sourceRowsQuery.data?.rows ?? []
+  const previewRowsByKey = useMemo(
+    () => new Map(previewRows.map((row) => [`${row.sheetIndex}:${row.rowIndex}`, row])),
+    [previewRows],
+  )
   const terminal = job ? ['COMPLETED', 'PARTIAL', 'FAILED'].includes(job.status) : false
   const imageUploadPercent =
     imageUpload && imageUpload.total > 0 ? Math.round((imageUpload.done / imageUpload.total) * 100) : 0
@@ -943,13 +1038,6 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
   return (
     <div className="space-y-6">
       <StepHeader step={step} />
-
-      {actionError ? (
-        <div role="alert" className="flex items-start gap-2 rounded-xl border border-rejected-text/30 bg-rejected-bg p-4 text-sm text-rejected-text">
-          <AlertCircle className="mt-0.5 size-4 shrink-0" />
-          <span>{actionError}</span>
-        </div>
-      ) : null}
 
       {step === 1 ? (
         <Card>
@@ -1228,15 +1316,8 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
                           <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                           <span>
                             {imageUpload.failed.length} photo{imageUpload.failed.length === 1 ? '' : 's'} could not
-                            be uploaded. The products will still be created without those photos; retry after the
-                            import once WordPress is reachable.
+                            be uploaded. Check the reason below after the import and retry when WordPress is available.
                           </span>
-                        </p>
-                      ) : null}
-                      {imageUpload.stopped ? (
-                        <p className="mt-2 text-xs">
-                          Photo uploads were stopped after repeated failures. The import continues without those
-                          photos; you can retry them after the import.
                         </p>
                       ) : null}
                     </div>
@@ -1265,6 +1346,27 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
                       <FileSpreadsheet className="size-4 text-text-secondary" />
                       <h3 className="font-medium text-text-primary">{sheet.name}</h3>
                       <Badge variant="secondary">{sheet.nonEmptyRowCount} rows</Badge>
+                    </div>
+                    <div className="flex flex-wrap items-end justify-between gap-3">
+                      <p className="max-w-2xl text-xs leading-5 text-text-secondary">
+                        Core fields are shown first. Add any safe Product field already in Verde to map it from this sheet.
+                      </p>
+                      <label className="grid gap-1 text-xs font-medium text-text-primary">
+                        Add product field
+                        <select
+                          className="h-9 min-w-52 rounded-lg border border-border bg-background px-2 text-sm font-normal text-text-primary shadow-sm transition-colors duration-fast focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
+                          value=""
+                          onChange={(event) => {
+                            const field = event.target.value as ImportField
+                            if (field) addVisibleField(sheet.index, field)
+                          }}
+                        >
+                          <option value="">Select a field…</option>
+                          {FIELDS.filter((definition) => !(state.visibleFields ?? CORE_FIELD_KEYS).includes(definition.key)).map((definition) => (
+                            <option key={definition.key} value={definition.key}>{definition.label}</option>
+                          ))}
+                        </select>
+                      </label>
                     </div>
                     <MappingTable
                       sheet={sheet}
@@ -1416,14 +1518,40 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
               ) : null}
 
               {preview.summary.invalid > 0 ? (
-                <label className="flex items-start gap-2 rounded-lg border border-border p-3 text-sm text-text-primary">
-                  <Checkbox checked={skipInvalid} onCheckedChange={(checked) => setSkipInvalid(checked === true)} />
+                <label htmlFor="skip-invalid-rows" className="flex items-start gap-2 rounded-lg border border-border p-3 text-sm text-text-primary">
+                  <Checkbox id="skip-invalid-rows" checked={skipInvalid} onCheckedChange={(checked) => setSkipInvalid(checked === true)} />
                   <span>
                     Skip {preview.summary.invalid} invalid row{preview.summary.invalid === 1 ? '' : 's'} and import the
                     rest. Invalid rows are excluded from creation.
                   </span>
                 </label>
               ) : null}
+
+              <div className="space-y-3">
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  {sheets.filter((sheet) => sheetStates[sheet.index]?.included).map((sheet) => (
+                    <button
+                      key={sheet.index}
+                      type="button"
+                      aria-pressed={sheet.index === previewSheetIndex}
+                      className={cn(
+                        'shrink-0 rounded-lg border px-3 py-2 text-sm font-medium transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600',
+                        sheet.index === previewSheetIndex ? 'border-brand-600 bg-brand-50 text-brand-700' : 'border-border bg-background text-text-secondary hover:text-text-primary',
+                      )}
+                      onClick={() => {
+                        setPreviewSheetIndex(sheet.index)
+                        setRowOffset(0)
+                        setRowStatus('')
+                      }}
+                    >
+                      {sheet.name}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-text-secondary">
+                  Source columns are shown as uploaded. Photos use their original row and column placement; image URLs are not substituted for embedded photos.
+                </p>
+              </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <select
@@ -1443,37 +1571,95 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
                 <span className="text-sm text-text-secondary">{previewRowTotal} row(s)</span>
               </div>
 
-              <div className="overflow-x-auto rounded-lg border border-border">
-                <table className="w-full min-w-[760px] text-sm">
+              <div aria-live="polite" className="space-y-2 text-sm">
+                {sourceRowsQuery.isPending ? (
+                  <p className="flex items-center gap-2 text-text-secondary"><Loader2 className="size-4 animate-spin" aria-hidden="true" /> Loading source rows…</p>
+                ) : null}
+                {sourceRowsQuery.isError ? (
+                  <div role="alert" className="flex flex-wrap items-center gap-2 text-rejected-text">
+                    <span>Could not load source rows.</span>
+                    <Button type="button" variant="secondary" onClick={() => void sourceRowsQuery.refetch()}>Retry</Button>
+                  </div>
+                ) : null}
+                {!sourceRowsQuery.isPending && !sourceRowsQuery.isError && sourcePreviewRows.length === 0 ? (
+                  <p className="text-text-secondary">No source rows match this filter.</p>
+                ) : null}
+              </div>
+
+              <div className="space-y-2 sm:hidden">
+                {sourcePreviewRows.map((sourceRow) => {
+                  const row = previewRowsByKey.get(`${sourceRow.sheetIndex}:${sourceRow.rowIndex}`)
+                  const photoFile = previewImageFiles[`${sourceRow.sheetIndex}:${sourceRow.rowIndex}`]
+                  const remotePhotoUrl = sourceRow.image?.imageUrl
+                  const notes = row?.errors.length
+                    ? row.errors.map((error) => `${error.field ? `${error.field}: ` : ''}${error.message}`).join('; ')
+                    : '—'
+                  return (
+                    <article key={`${sourceRow.sheetIndex}-${sourceRow.rowIndex}`} className="rounded-lg border border-border p-3 text-sm">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
+                        <span className="font-mono text-text-secondary">Row {sourceRow.rowIndex}</span>
+                        {row ? <StatusBadge status={row.status} /> : <span className="text-text-secondary">Loading status…</span>}
+                      </div>
+                      <p className="py-2 text-xs text-rejected-text"><span className="font-medium">Import notes: </span>{notes}</p>
+                      <dl className="space-y-2 border-t border-border pt-2">
+                        {(previewSheet?.columns ?? []).map((column) => {
+                          const cell = sourceRow.cells.find((candidate) => candidate.column === column.index)
+                          const isPhoto = Boolean((photoFile || remotePhotoUrl) && sheetStates[sourceRow.sheetIndex]?.embeddedPhotoColumns?.includes(column.index))
+                          return (
+                            <div key={column.index} className="grid grid-cols-[minmax(5rem,1fr)_2fr] gap-2">
+                              <dt className="text-xs font-medium text-text-secondary">{column.letter}{column.header ? ` · ${column.header}` : ''}</dt>
+                              <dd className="min-w-0 break-words text-text-primary">
+                                {isPhoto ? <EmbeddedPreviewImage file={photoFile} remoteUrl={remotePhotoUrl} rowIndex={sourceRow.rowIndex} /> : cell && cell.type !== 'empty' ? String(cell.value ?? cell.error ?? '') : '—'}
+                              </dd>
+                            </div>
+                          )
+                        })}
+                      </dl>
+                    </article>
+                  )
+                })}
+              </div>
+
+              <div className="hidden overflow-x-auto rounded-lg border border-border sm:block" role="region" aria-label={`${previewSheet?.name ?? 'Workbook'} sheet preview`} tabIndex={0}>
+                <table className="w-full min-w-max text-sm">
                   <thead className="bg-surface text-left text-xs uppercase tracking-wide text-text-secondary">
                     <tr>
-                      <th scope="col" className="px-3 py-2">Sheet</th>
-                      <th scope="col" className="px-3 py-2">Row</th>
-                      <th scope="col" className="px-3 py-2">SKU</th>
+                      <th scope="col" className="sticky left-0 z-10 bg-surface px-3 py-2">Row</th>
                       <th scope="col" className="px-3 py-2">Status</th>
-                      <th scope="col" className="px-3 py-2">Errors</th>
+                      {(previewSheet?.columns ?? []).map((column) => (
+                        <th key={column.index} scope="col" className="min-w-36 px-3 py-2">
+                          {column.letter}{column.header ? ` · ${column.header}` : ''}
+                        </th>
+                      ))}
+                      <th scope="col" className="min-w-56 px-3 py-2">Import notes</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {previewRows.map((row) => (
-                      <tr key={`${row.sheetIndex}-${row.rowIndex}`} className="border-t border-border align-top">
-                        <td className="px-3 py-2 text-text-secondary">{row.sheetName}</td>
-                        <td className="px-3 py-2 font-mono text-text-secondary">{row.rowIndex}</td>
-                        <td className="px-3 py-2 font-mono text-text-primary">{row.sku ?? '—'}</td>
-                        <td className="px-3 py-2"><StatusBadge status={row.status} /></td>
-                        <td className="px-3 py-2 text-xs text-rejected-text">
-                          {row.errors.length > 0
-                            ? row.errors.map((error) => `${error.field ? `${error.field}: ` : ''}${error.message}`).join('; ')
-                            : '—'}
-                        </td>
-                      </tr>
-                    ))}
-                    {previewRows.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="px-3 py-4 text-center text-sm text-text-secondary">
-                          No rows match this filter.
-                        </td>
-                      </tr>
+                    {sourcePreviewRows.map((sourceRow) => {
+                      const row = previewRowsByKey.get(`${sourceRow.sheetIndex}:${sourceRow.rowIndex}`)
+                      const photoFile = previewImageFiles[`${sourceRow.sheetIndex}:${sourceRow.rowIndex}`]
+                      const remotePhotoUrl = sourceRow.image?.imageUrl
+                      return (
+                        <tr key={`${sourceRow.sheetIndex}-${sourceRow.rowIndex}`} className="border-t border-border align-top">
+                          <td className="sticky left-0 bg-background px-3 py-2 font-mono text-text-secondary">{sourceRow.rowIndex}</td>
+                          <td className="px-3 py-2">{row ? <StatusBadge status={row.status} /> : <span className="text-text-secondary">Loading…</span>}</td>
+                          {(previewSheet?.columns ?? []).map((column) => {
+                            const cell = sourceRow.cells.find((candidate) => candidate.column === column.index)
+                            const isPhoto = Boolean((photoFile || remotePhotoUrl) && sheetStates[sourceRow.sheetIndex]?.embeddedPhotoColumns?.includes(column.index))
+                            return (
+                              <td key={column.index} className="max-w-72 px-3 py-2 text-text-primary">
+                                {isPhoto ? <EmbeddedPreviewImage file={photoFile} remoteUrl={remotePhotoUrl} rowIndex={sourceRow.rowIndex} /> : cell && cell.type !== 'empty' ? String(cell.value ?? cell.error ?? '') : '—'}
+                              </td>
+                            )
+                          })}
+                          <td className="px-3 py-2 text-xs text-rejected-text">
+                            {row?.errors.length ? row.errors.map((error) => `${error.field ? `${error.field}: ` : ''}${error.message}`).join('; ') : '—'}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                    {!sourceRowsQuery.isPending && !sourceRowsQuery.isError && sourcePreviewRows.length === 0 ? (
+                      <tr><td colSpan={(previewSheet?.columns.length ?? 0) + 3} className="px-3 py-4 text-center text-sm text-text-secondary">No source rows match this filter.</td></tr>
                     ) : null}
                   </tbody>
                 </table>
@@ -1502,7 +1688,7 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
                   type="button"
                   aria-busy={commitMutation.isPending}
                   onClick={() => void handleCommit()}
-                  disabled={commitMutation.isPending || preview.summary.create === 0}
+                  disabled={commitMutation.isPending || preview.summary.create === 0 || (imageUpload !== null && imageUpload.done < imageUpload.total)}
                 >
                   {commitMutation.isPending ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
                   {commitMutation.isPending ? 'Starting...' : `Create ${preview.summary.create} product${preview.summary.create === 1 ? '' : 's'}`}

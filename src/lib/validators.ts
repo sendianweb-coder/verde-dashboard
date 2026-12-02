@@ -23,30 +23,39 @@ export const updateUserSchema = createUserSchema.partial().omit({ password: true
 export const resetUserPasswordSchema = z
   .object({
     password: z.string().min(8, 'Password must be at least 8 characters.'),
-    confirmPassword: z.string().min(1, 'Please confirm the new password.'),
+    confirmPassword: z.string().min(1, 'Please confirm your password.'),
   })
   .refine((value) => value.password === value.confirmPassword, {
     path: ['confirmPassword'],
     message: 'Passwords do not match.',
   })
 
+const productImageInputSchema = z.object({
+  url: z.string().url('Enter an HTTP or HTTPS image URL.').refine((value) => /^https?:\/\//i.test(value), 'Enter an HTTP or HTTPS image URL.'),
+  altText: z.string().trim().max(191).optional(),
+})
+
 export const createProductSchema = z.object({
-  name: z.string().trim().min(1, 'Product name is required.').max(255),
+  name: z.string().trim().min(1, 'Common name is required.').max(255),
   sku: z.string().trim().min(1, 'SKU is required.').max(128),
   categoryId: z.string().min(1, 'Category is required.'),
-  regularPrice: z.number().finite().nonnegative().refine((value) => Number(value.toFixed(2)) === value, 'Price can have up to 2 decimal places.'),
-  totalQuantity: z.number().int().min(0, 'Total quantity cannot be negative.'),
-  imageUrl: z.string().refine((value) => value === '' || (z.url().safeParse(value).success && /^https?:\/\//i.test(value)), 'Enter an HTTP or HTTPS image URL.'),
-  description: z.string(), shortDescription: z.string(), latinName: z.string(), potSize: z.string(), height: z.string(),
-  unitOfMeasure: z.string(), shape: z.string(), origin: z.string(), colorType: z.string(), potType: z.string(),
-  slug: z.string(), tags: z.string(), brand: z.string(), purchaseNote: z.string(), shippingClass: z.string(),
-  salePrice: z.number().finite().nonnegative().nullable().refine((value) => value === null || Number(value.toFixed(2)) === value, 'Price can have up to 2 decimal places.'),
-  weightKg: z.number().finite().positive().nullable().refine((value) => value === null || Number(value.toFixed(3)) === value, 'Weight can have up to 3 decimal places.'),
-  lengthCm: z.number().finite().positive().nullable().refine((value) => value === null || Number(value.toFixed(2)) === value, 'Length can have up to 2 decimal places.'),
-  widthCm: z.number().finite().positive().nullable().refine((value) => value === null || Number(value.toFixed(2)) === value, 'Width can have up to 2 decimal places.'),
-  heightCm: z.number().finite().positive().nullable().refine((value) => value === null || Number(value.toFixed(2)) === value, 'Height can have up to 2 decimal places.'),
-  lowStockAmount: z.number().int().nonnegative().nullable(), position: z.number().int().nullable(),
-  backordersAllowed: z.boolean(), published: z.boolean(), featured: z.boolean(), allowReviews: z.boolean(),
+  regularPrice: z.number().finite().nonnegative().refine((value) => Number(value.toFixed(2)) === value, 'Selling price can have up to 2 decimal places.'),
+  costPrice: z.number().finite().nonnegative().nullable(),
+  totalQuantity: z.number().int().min(0, 'Opening quantity cannot be negative.'),
+  unitOfMeasure: z.string().trim().min(1, 'Unit of measure is required.'),
+  imageUrl: z.string(),
+  images: z.array(productImageInputSchema).max(8, 'Add up to 8 images.'),
+  substituteProductIds: z.array(z.string()).max(20, 'Add up to 20 substitute products.').refine((ids) => new Set(ids).size === ids.length, 'Substitute products must be unique.'),
+  latinName: z.string(),
+  potSize: z.string(),
+  height: z.string(),
+  colorType: z.string(),
+  variety: z.string(),
+  grade: z.string(),
+  supplierName: z.string(),
+  published: z.boolean(),
+  featured: z.boolean(),
+  catalogVisibility: z.enum(['visible', 'hidden']),
 })
 
 const productNullableText = z.string().nullable()
@@ -120,7 +129,7 @@ export const stockAdjustmentSchema = z.object({
 })
 
 export const createCategorySchema = z.object({
-  name: z.string().min(2, 'Category name must be at least 2 characters.').max(50, 'Category name must be at most 50 characters.'),
+  name: z.string().min(2, 'Category name is required.').max(50, 'Category name must be at most 50 characters.'),
   description: z.string().optional(),
   isActive: z.boolean().optional(),
 })
@@ -136,58 +145,40 @@ const createRequestItemSchema = z.object({
   availableQuantity: z.number().int().min(0).optional(),
 })
 
-export const createRequestSchema =
-  z.object({
-    projectId: z.string().min(1, 'Project is required.'),
-    notes: z.string().max(500, 'Notes must be 500 characters or less.').optional(),
-    items: z.array(createRequestItemSchema).min(1, 'At least one item is required.'),
+export const createRequestSchema = z.object({
+  projectId: z.string().min(1, 'Project is required.'),
+  notes: z.string().max(500, 'Notes must be 500 characters or less.').optional(),
+  items: z.array(createRequestItemSchema).min(1, 'At least one item is required.'),
+}).superRefine((value, ctx) => {
+  const productIds = new Set<string>()
+  value.items.forEach((item, index) => {
+    if (productIds.has(item.productId)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['items', index, 'productId'], message: 'Duplicate products are not allowed.' })
+    }
+    productIds.add(item.productId)
+    if (typeof item.availableQuantity === 'number' && item.quantity > item.availableQuantity) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['items', index, 'quantity'], message: 'Quantity exceeds available stock.' })
+    }
   })
-  .superRefine((value, ctx) => {
-    const productIds = new Set<string>()
-
-    value.items.forEach((item, index) => {
-      if (productIds.has(item.productId)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['items', index, 'productId'],
-          message: 'Duplicate products are not allowed.',
-        })
-      }
-      productIds.add(item.productId)
-
-      if (typeof item.availableQuantity === 'number' && item.quantity > item.availableQuantity) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['items', index, 'quantity'],
-          message: 'Quantity exceeds available stock.',
-        })
-      }
-    })
-  })
+})
 
 export const requestStatusActionSchema = z.object({
   action: z.enum(['APPROVE', 'REJECT']),
   comment: z.string().optional(),
 }).superRefine((value, ctx) => {
   if (value.action === 'REJECT' && (!value.comment || value.comment.trim().length < 10)) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['comment'],
-      message: 'Rejection comment must be at least 10 characters.',
-    })
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['comment'], message: 'Rejection comment must be at least 10 characters.' })
   }
 })
 
-export const changePasswordSchema = z
-  .object({
-    oldPassword: z.string().min(1, 'Current password is required.'),
-    newPassword: z.string().min(8, 'New password must be at least 8 characters.'),
-    confirmPassword: z.string().min(1, 'Please confirm your new password.'),
-  })
-  .refine((value) => value.newPassword === value.confirmPassword, {
-    path: ['confirmPassword'],
-    message: 'Passwords do not match.',
-  })
+export const changePasswordSchema = z.object({
+  oldPassword: z.string().min(1, 'Current password is required.'),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters.'),
+  confirmPassword: z.string().min(1, 'Please confirm your new password.'),
+}).refine((value) => value.newPassword === value.confirmPassword, {
+  path: ['confirmPassword'],
+  message: 'Passwords do not match.',
+})
 
 export const updateOrderStatusSchema = z.object({
   status: orderStatusSchema,

@@ -1,7 +1,7 @@
 import type { ColumnDef } from '@tanstack/react-table'
 import { Eye, FileSpreadsheet, Filter, MoreHorizontal, Package, Pencil, Power, RefreshCw } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -112,7 +112,6 @@ function getSyncSummary({
 }
 
 export function AdminProductsPage() {
-  const navigate = useNavigate()
   const [search, setSearch] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [stockFilter, setStockFilter] = useState<ProductStockFilter>('all')
@@ -230,37 +229,41 @@ export function AdminProductsPage() {
       {
         id: 'actions',
         cell: ({ row }) => (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="icon" className="size-8" aria-label="Open product actions">
-                <MoreHorizontal className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
-              <DropdownMenuLabel>Actions</DropdownMenuLabel>
-              <DropdownMenuItem onSelect={() => navigate(`/admin/products/${row.original.id}`)}>
+          <div className="flex items-center justify-end gap-1">
+            <Button asChild type="button" variant="outline" size="sm" className="h-8">
+              <Link to={`/admin/products/${row.original.id}`}>
                 <Eye className="size-4" />
-                View product
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setProductToEdit(row.original.id)}>
-                <Pencil className="size-4" />
-                Edit product
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                disabled={!row.original.isActive}
-                className="text-error focus:text-error"
-                onSelect={() => setProductPendingDeactivation(row.original)}
-              >
-                <Power className="size-4" />
-                Deactivate
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                View
+              </Link>
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="ghost" size="icon" className="size-8" aria-label="Open product actions">
+                  <MoreHorizontal className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuLabel>Actions</DropdownMenuLabel>
+                <DropdownMenuItem onSelect={() => setProductToEdit(row.original.id)}>
+                  <Pencil className="size-4" />
+                  Edit product
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  disabled={!row.original.isActive}
+                  className="text-error focus:text-error"
+                  onSelect={() => setProductPendingDeactivation(row.original)}
+                >
+                  <Power className="size-4" />
+                  Deactivate
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         ),
       },
     ],
-    [navigate],
+    [],
   )
 
   return (

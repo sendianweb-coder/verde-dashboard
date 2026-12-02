@@ -1,143 +1,308 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useForm } from 'react-hook-form'
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { AlertCircle, CheckCircle2, ImagePlus, Loader2, RotateCcw, X } from 'lucide-react'
+import { useState, type ChangeEvent } from 'react'
+import { useForm, useWatch } from 'react-hook-form'
 import { toast } from 'sonner'
 
-import { FormField } from '@/components/shared/FormField'
 import { DialogFormActions } from '@/components/shared/DialogFormActions'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
+import { FormField } from '@/components/shared/FormField'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useCategories } from '@/hooks/useCategories'
 import { useUploadStagedInventoryImage } from '@/hooks/useInventoryWorkbook'
-import { useCreateProduct } from '@/hooks/useProducts'
+import { useCreateProduct, useProducts } from '@/hooks/useProducts'
 import { getErrorMessage } from '@/lib/errors'
 import { parseOptionalNumberInput, validateProductImage } from '@/lib/productEdit'
 import { createProductSchema, type CreateProductFormValues } from '@/lib/validators'
+
+const POT_SIZE_OPTIONS = ['Up to 15 cm', '16–20 cm', '21–25 cm', '26–30 cm', '31–40 cm', '41 cm+']
+const HEIGHT_OPTIONS = ['Up to 30 cm', '31–60 cm', '61–90 cm', '91–120 cm', '121–150 cm', '151 cm+']
 
 interface CreateProductDialogProps {
   onCreate?: () => void
   children: React.ReactNode
 }
 
+type ImageUploadStatus = 'queued' | 'uploading' | 'processing' | 'uploaded' | 'failed'
+
+interface SelectedImage {
+  file: File
+  previewUrl: string
+  status: ImageUploadStatus
+  progress: number | null
+  imageUrl?: string
+  error?: string
+}
+
+function ImagePreview({ src, label, onRemove }: { src: string; label: string; onRemove: () => void }) {
+  return (
+    <div className="relative aspect-square overflow-hidden rounded-lg border border-border bg-background">
+      <img src={src} alt={label} className="size-full object-cover outline outline-1 outline-black/10" />
+      <Button
+        type="button"
+        variant="secondary"
+        size="icon"
+        className="absolute right-1 top-1 size-7"
+        aria-label={`Remove ${label}`}
+        onClick={onRemove}
+      >
+        <X className="size-3.5" />
+      </Button>
+    </div>
+  )
+}
+
+function SelectedImagePreview({
+  image,
+  onRemove,
+  onRetry,
+}: {
+  image: SelectedImage
+  onRemove: () => void
+  onRetry: () => void
+}) {
+  const isUploading = image.status === 'uploading'
+  const isProcessing = image.status === 'processing'
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-border bg-background">
+      <div className="relative aspect-square">
+        <img src={image.previewUrl} alt={image.file.name} className="size-full object-cover outline outline-1 outline-black/10" />
+        <Button
+          type="button"
+          variant="secondary"
+          size="icon"
+          className="absolute right-1 top-1 size-7"
+          aria-label={`Remove ${image.file.name}`}
+          disabled={isUploading || isProcessing}
+          onClick={onRemove}
+        >
+          <X className="size-3.5" />
+        </Button>
+      </div>
+      <div className="space-y-1.5 border-t border-border px-2 py-2 text-xs">
+        <p className="truncate font-medium text-text-primary" title={image.file.name}>{image.file.name}</p>
+        {image.status === 'queued' ? <p className="text-text-secondary">Queued for upload</p> : null}
+        {isUploading ? (
+          <>
+            <p className="text-text-secondary">Uploading{image.progress === null ? '…' : ` ${image.progress}%`}</p>
+            <progress
+              className="h-1.5 w-full accent-brand-600"
+              aria-label={`${image.file.name} upload progress`}
+              value={image.progress ?? undefined}
+              max={100}
+            />
+          </>
+        ) : null}
+        {isProcessing ? (
+          <>
+            <p className="flex items-center gap-1 text-text-secondary"><Loader2 className="size-3 animate-spin" aria-hidden="true" /> Processing in WordPress…</p>
+            <progress className="h-1.5 w-full accent-brand-600" aria-label={`${image.file.name} processing in WordPress`} />
+          </>
+        ) : null}
+        {image.status === 'uploaded' ? <p className="flex items-center gap-1 text-brand-700"><CheckCircle2 className="size-3" aria-hidden="true" /> Uploaded</p> : null}
+        {image.status === 'failed' ? (
+          <div className="space-y-1">
+            <p className="flex items-start gap-1 text-error"><AlertCircle className="mt-0.5 size-3 shrink-0" aria-hidden="true" /><span>{image.error ?? 'Upload failed.'}</span></p>
+            <Button type="button" variant="ghost" size="sm" className="h-6 px-1 text-xs" onClick={onRetry}><RotateCcw className="size-3" /> Retry</Button>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
 export function CreateProductDialog({ onCreate, children }: CreateProductDialogProps) {
   const [open, setOpen] = useState(false)
+  const [selectedImages, setSelectedImages] = useState<SelectedImage[]>([])
+  const [newImageUrl, setNewImageUrl] = useState('')
+  const [imageError, setImageError] = useState<string | null>(null)
+  const [uploadAnnouncement, setUploadAnnouncement] = useState('')
   const categoriesQuery = useCategories()
+  const productsQuery = useProducts()
   const createProductMutation = useCreateProduct()
   const uploadImageMutation = useUploadStagedInventoryImage()
-  const [selectedImage, setSelectedImage] = useState<File | null>(null)
-  const [imagePreview, setImagePreview] = useState<string | null>(null)
-  const [imageUploadError, setImageUploadError] = useState<string | null>(null)
-  const [isUploadingImage, setIsUploadingImage] = useState(false)
-  const imageInputRef = useRef<HTMLInputElement>(null)
-  const uploadRequestRef = useRef(0)
 
   const {
     register,
     handleSubmit,
     reset,
-    watch,
     setValue,
+    control,
     formState: { errors },
   } = useForm<CreateProductFormValues>({
     resolver: zodResolver(createProductSchema),
     defaultValues: {
       name: '',
       sku: '',
-      regularPrice: 0,
       categoryId: '',
+      latinName: '',
+      potSize: '',
+      height: '',
+      colorType: '',
+      variety: '',
+      grade: '',
+      supplierName: '',
+      unitOfMeasure: 'Each',
       totalQuantity: 0,
+      costPrice: null,
+      regularPrice: 0,
       imageUrl: '',
-      description: '', shortDescription: '', latinName: '', potSize: '', height: '', unitOfMeasure: '',
-      shape: '', origin: '', colorType: '', potType: '', slug: '', tags: '', brand: '', purchaseNote: '', shippingClass: '',
-      salePrice: null, weightKg: null, lengthCm: null, widthCm: null, heightCm: null, lowStockAmount: null, position: null,
-      backordersAllowed: false, published: true, featured: false, allowReviews: true,
+      images: [],
+      substituteProductIds: [],
+      published: true,
+      featured: false,
+      catalogVisibility: 'visible',
     },
   })
 
-  const watchedCategoryId = watch('categoryId')
-  const watchedImageUrl = watch('imageUrl')
-  const imageUrlRegistration = register('imageUrl')
-  const isBusy = isUploadingImage || createProductMutation.isPending
+  const categoryId = useWatch({ control, name: 'categoryId' }) ?? ''
+  const imageUrls = useWatch({ control, name: 'images' }) ?? []
+  const substituteProductIds = useWatch({ control, name: 'substituteProductIds' }) ?? []
+  const catalogVisibility = useWatch({ control, name: 'catalogVisibility' }) ?? 'visible'
+  const isBusy = createProductMutation.isPending || uploadImageMutation.isPending
 
-  useEffect(() => {
-    if (!selectedImage) {
-      setImagePreview(null)
-      return
+  const clearSelectedImages = () => {
+    selectedImages.forEach((image) => URL.revokeObjectURL(image.previewUrl))
+    setSelectedImages([])
+  }
+
+  const updateSelectedImage = (previewUrl: string, update: Partial<SelectedImage>) => {
+    setSelectedImages((current) => current.map((image) => image.previewUrl === previewUrl ? { ...image, ...update } : image))
+  }
+
+  const uploadSelectedImage = async (image: SelectedImage) => {
+    updateSelectedImage(image.previewUrl, { status: 'uploading', progress: 0, error: undefined })
+    setUploadAnnouncement(`Uploading ${image.file.name}.`)
+
+    try {
+      const { imageUrl } = await uploadImageMutation.mutateAsync({
+        image: image.file,
+        onProgress: ({ loaded, total, progress }) => {
+          const nextProgress = total ? Math.min(100, Math.round((loaded / total) * 100)) : progress === undefined ? null : Math.min(100, Math.round(progress * 100))
+          updateSelectedImage(image.previewUrl, {
+            status: nextProgress === 100 ? 'processing' : 'uploading',
+            progress: nextProgress,
+          })
+          if (nextProgress === 25 || nextProgress === 50 || nextProgress === 75) {
+            setUploadAnnouncement(`${image.file.name} ${nextProgress}% uploaded.`)
+          }
+        },
+      })
+      updateSelectedImage(image.previewUrl, { status: 'uploaded', progress: 100, imageUrl })
+      setUploadAnnouncement(`${image.file.name} uploaded.`)
+      return imageUrl
+    } catch (error) {
+      const message = getErrorMessage(error, { context: 'create', fallback: 'Upload failed.' })
+      updateSelectedImage(image.previewUrl, { status: 'failed', progress: null, error: message })
+      setUploadAnnouncement(`${image.file.name} failed to upload.`)
+      throw error
     }
+  }
 
-    const previewUrl = URL.createObjectURL(selectedImage)
-    setImagePreview(previewUrl)
-    return () => URL.revokeObjectURL(previewUrl)
-  }, [selectedImage])
-
-  const clearSelectedImage = () => {
-    uploadRequestRef.current += 1
-    setSelectedImage(null)
-    setImageUploadError(null)
-    if (imageInputRef.current) imageInputRef.current.value = ''
+  const retrySelectedImage = async (image: SelectedImage) => {
+    try {
+      await uploadSelectedImage(image)
+    } catch {
+      // The image card shows the failure and keeps the retry action available.
+    }
   }
 
   const resetDialog = () => {
-    uploadRequestRef.current += 1
-    setIsUploadingImage(false)
-    setSelectedImage(null)
-    setImageUploadError(null)
-    if (imageInputRef.current) imageInputRef.current.value = ''
+    clearSelectedImages()
+    setNewImageUrl('')
+    setImageError(null)
+    setUploadAnnouncement('')
     reset()
   }
 
-  const handleImageSelection = async (event: ChangeEvent<HTMLInputElement>) => {
-    const image = event.target.files?.[0]
-    if (!image) return
+  const closeDialog = () => {
+    if (isBusy) return
+    setOpen(false)
+    resetDialog()
+  }
 
-    const validationError = validateProductImage(image)
-    if (validationError) {
-      setImageUploadError(validationError)
+  const addImageUrl = () => {
+    const url = newImageUrl.trim()
+    if (!/^https?:\/\//i.test(url)) {
+      setImageError('Enter an HTTP or HTTPS image URL.')
+      return
+    }
+    if (imageUrls.some((image) => image.url === url)) {
+      setImageError('This image has already been added.')
+      return
+    }
+    if (imageUrls.length + selectedImages.length >= 8) {
+      setImageError('Add up to 8 images.')
+      return
+    }
+    setValue('images', [...imageUrls, { url }], { shouldDirty: true, shouldValidate: true })
+    setNewImageUrl('')
+    setImageError(null)
+  }
+
+  const addFiles = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? [])
+    if (files.length === 0) return
+    const invalid = files.map(validateProductImage).find(Boolean)
+    if (invalid) {
+      setImageError(invalid)
       event.target.value = ''
       return
     }
-
-    const requestId = ++uploadRequestRef.current
-    setSelectedImage(image)
-    setImageUploadError(null)
-    setIsUploadingImage(true)
-
-    try {
-      const { imageUrl } = await uploadImageMutation.mutateAsync({ image })
-      if (requestId !== uploadRequestRef.current) return
-      setValue('imageUrl', imageUrl, { shouldDirty: true, shouldValidate: true })
-    } catch (error) {
-      if (requestId !== uploadRequestRef.current) return
-      if (imageInputRef.current) imageInputRef.current.value = ''
-      setImageUploadError(getErrorMessage(error, {
-        context: 'create',
-        fallback: 'Unable to upload the image. You can use an image URL instead.',
-      }))
-    } finally {
-      if (requestId === uploadRequestRef.current) setIsUploadingImage(false)
+    if (imageUrls.length + selectedImages.length + files.length > 8) {
+      setImageError('Add up to 8 images.')
+      event.target.value = ''
+      return
     }
+    setSelectedImages((current) => [...current, ...files.map((file) => ({
+      file,
+      previewUrl: URL.createObjectURL(file),
+      status: 'queued' as const,
+      progress: null,
+    }))])
+    setImageError(null)
+    event.target.value = ''
   }
 
   const onSubmit = async (values: CreateProductFormValues) => {
-    if (isUploadingImage) return
-
     try {
-      const { name, sku, categoryId, regularPrice, totalQuantity, ...optional } = values
-      const details = Object.fromEntries(Object.entries(optional)
-        .filter(([, value]) => value !== null && (typeof value !== 'string' || value.trim() !== ''))
-        .map(([key, value]) => [key, typeof value === 'string' ? value.trim() : value]))
+      const uploadedImages = selectedImages
+        .filter((image) => image.imageUrl)
+        .map((image) => ({ url: image.imageUrl! }))
+      for (const image of selectedImages.filter((selectedImage) => !selectedImage.imageUrl)) {
+        uploadedImages.push({ url: await uploadSelectedImage(image) })
+      }
+      const images = [...values.images, ...uploadedImages]
+      const optional = {
+        latinName: values.latinName.trim() || undefined,
+        potSize: values.potSize.trim() || undefined,
+        height: values.height.trim() || undefined,
+        colorType: values.colorType.trim() || undefined,
+        variety: values.variety.trim() || undefined,
+        grade: values.grade.trim() || undefined,
+        supplierName: values.supplierName.trim() || undefined,
+        costPrice: values.costPrice,
+        images: images.length ? images : undefined,
+        substituteProductIds: values.substituteProductIds.length ? values.substituteProductIds : undefined,
+      }
 
-      await createProductMutation.mutateAsync({ name, sku, categoryId, regularPrice, totalQuantity, ...details })
+      await createProductMutation.mutateAsync({
+        name: values.name.trim(),
+        sku: values.sku.trim(),
+        categoryId: values.categoryId,
+        unitOfMeasure: values.unitOfMeasure.trim(),
+        totalQuantity: values.totalQuantity,
+        regularPrice: values.regularPrice,
+        published: values.published,
+        featured: values.featured,
+        catalogVisibility: values.catalogVisibility,
+        ...optional,
+      })
 
-      toast.success('Product created successfully')
+      toast.success('Product created.')
       setOpen(false)
       resetDialog()
       onCreate?.()
@@ -146,220 +311,109 @@ export function CreateProductDialog({ onCreate, children }: CreateProductDialogP
     }
   }
 
-  const isLoadingDependencies = categoriesQuery.isLoading
-  const previewSource = selectedImage && !imageUploadError ? imagePreview : watchedImageUrl.trim()
+  const products = (productsQuery.data ?? []).filter((product) => product.isActive)
+  const isLoading = categoriesQuery.isLoading || productsQuery.isLoading
+  const loadError = categoriesQuery.error ?? productsQuery.error
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(nextOpen) => {
-        if (nextOpen) {
-          setOpen(true)
-          return
-        }
-        if (isBusy) return
-        setOpen(false)
-        resetDialog()
-      }}
-    >
-      <DialogTrigger asChild>
-        {children}
-      </DialogTrigger>
-      <DialogContent
-        className="max-h-[90vh] overflow-y-auto sm:max-w-2xl"
-        onEscapeKeyDown={(event) => {
-          if (isBusy) event.preventDefault()
-        }}
-        onPointerDownOutside={(event) => {
-          if (isBusy) event.preventDefault()
-        }}
-      >
+    <Dialog open={open} onOpenChange={(nextOpen) => (nextOpen ? setOpen(true) : closeDialog())}>
+      <DialogTrigger asChild>{children}</DialogTrigger>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-5xl">
         <DialogHeader>
-          <DialogTitle>Create Product</DialogTitle>
-          <DialogDescription>Name, SKU, category and regular price are required. Other details are optional.</DialogDescription>
+          <DialogTitle>Create product</DialogTitle>
+          <DialogDescription>Start with the product identity and pricing. Add plant details, images, and online visibility when available.</DialogDescription>
         </DialogHeader>
 
-        {isLoadingDependencies ? (
-          <p className="text-sm text-text-secondary">Loading categories...</p>
-        ) : categoriesQuery.isError ? (
-          <p className="rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-sm text-error" role="alert">
-            {getErrorMessage(categoriesQuery.error, { context: 'load' })}
-          </p>
-        ) : (
-          <form className="space-y-4" onSubmit={handleSubmit(onSubmit)}>
-            <div className="grid gap-4 md:grid-cols-2">
-              <FormField htmlFor="create-product-name" label="Product name (required)" error={errors.name?.message}>
-                <Input
-                  id="create-product-name"
-                  placeholder="Enter product name"
-                  aria-invalid={Boolean(errors.name)}
-                  aria-describedby={errors.name ? 'create-product-name-error' : undefined}
-                  disabled={isBusy}
-                  {...register('name')}
-                />
-              </FormField>
+        {isLoading ? <p className="text-sm text-text-secondary">Loading product options...</p> : null}
+        {loadError ? <p className="rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-sm text-error" role="alert">{getErrorMessage(loadError, { context: 'load' })}</p> : null}
 
-              <FormField htmlFor="create-product-sku" label="SKU (required)" error={errors.sku?.message}>
-                <Input
-                  id="create-product-sku"
-                  placeholder="Enter product SKU"
-                  aria-invalid={Boolean(errors.sku)}
-                  aria-describedby={errors.sku ? 'create-product-sku-error' : undefined}
-                  disabled={isBusy}
-                  {...register('sku')}
-                />
-              </FormField>
-
-              <FormField htmlFor="create-product-price" label="Regular price (required)" error={errors.regularPrice?.message}>
-                <Input
-                  id="create-product-price"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  placeholder="0.00"
-                  aria-invalid={Boolean(errors.regularPrice)}
-                  aria-describedby={errors.regularPrice ? 'create-product-price-error' : undefined}
-                  disabled={isBusy}
-                  {...register('regularPrice', { valueAsNumber: true })}
-                />
-              </FormField>
-
-              <FormField htmlFor="create-product-stock" label="Total quantity" error={errors.totalQuantity?.message}>
-                <Input
-                  id="create-product-stock"
-                  type="number"
-                  min="0"
-                  placeholder="0"
-                  aria-invalid={Boolean(errors.totalQuantity)}
-                  aria-describedby={errors.totalQuantity ? 'create-product-stock-error' : undefined}
-                  disabled={isBusy}
-                  {...register('totalQuantity', { valueAsNumber: true })}
-                />
-              </FormField>
-
-              <FormField htmlFor="create-product-category" label="Category (required)" error={errors.categoryId?.message}>
-                <Select 
-                  value={watchedCategoryId || ''} 
-                  onValueChange={(value) => {
-                    setValue('categoryId', value, { shouldValidate: true, shouldDirty: true })
-                  }} 
-                  disabled={isBusy}
-                >
-                  <SelectTrigger id="create-product-category" aria-invalid={Boolean(errors.categoryId)} aria-describedby={errors.categoryId ? 'create-product-category-error' : undefined}>
-                    <SelectValue placeholder="Select a category" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {categoriesQuery.data?.map((category) => (
-                      <SelectItem key={category.id} value={category.id}>
-                        {category.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </FormField>
-
-              <FormField htmlFor="create-product-imageUrl" label="Image URL (optional)" error={errors.imageUrl?.message}>
-                <Input
-                  required={false}
-                  id="create-product-imageUrl"
-                  placeholder="https://example.com/image.jpg"
-                  aria-invalid={Boolean(errors.imageUrl)}
-                  aria-describedby={errors.imageUrl ? 'create-product-imageUrl-error' : undefined}
-                  disabled={isBusy}
-                  {...imageUrlRegistration}
-                  onChange={(event) => {
-                    imageUrlRegistration.onChange(event)
-                    clearSelectedImage()
-                  }}
-                />
-              </FormField>
-
-              <FormField
-                htmlFor="create-product-image-file"
-                label="Image file (optional)"
-                hint="JPEG, PNG, or WebP up to 5 MB. The image uploads immediately and is linked when you create the product."
-                error={imageUploadError ?? undefined}
-              >
-                <Input
-                  ref={imageInputRef}
-                  id="create-product-image-file"
-                  type="file"
-                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                  aria-invalid={Boolean(imageUploadError)}
-                  aria-describedby={imageUploadError ? 'create-product-image-file-error' : undefined}
-                  disabled={isBusy}
-                  onChange={handleImageSelection}
-                />
-              </FormField>
-
-              <div className="space-y-2 md:col-span-2" aria-busy={isUploadingImage}>
-                <div className="space-y-2 text-sm text-text-secondary" role="status" aria-live="polite">
-                  {isUploadingImage ? (
-                    <>
-                      <p>Uploading {selectedImage?.name ?? 'image'}...</p>
-                      <progress className="h-2 w-full" aria-label="Uploading image" />
-                    </>
-                  ) : selectedImage && !imageUploadError ? (
-                    <p>Image uploaded and ready to save.</p>
-                  ) : null}
-                </div>
-
-                <div className="flex min-h-32 items-center justify-center rounded-lg border border-border bg-background p-3">
-                  {previewSource ? (
-                    <img src={previewSource} alt="Product image preview" className="max-h-48 w-full object-contain" />
-                  ) : (
-                    <p className="text-sm text-text-muted">No image preview</p>
-                  )}
-                </div>
+        {!isLoading && !loadError ? (
+          <form className="space-y-7" onSubmit={handleSubmit(onSubmit)}>
+            <section className="space-y-4" aria-labelledby="product-identity-heading">
+              <div>
+                <h3 id="product-identity-heading" className="text-base font-semibold text-text-primary">Identity and stock</h3>
+                <p className="mt-1 text-sm text-text-secondary">The minimum information needed to identify and stock a product.</p>
               </div>
-            </div>
-
-            <details className="rounded-lg border border-border p-4">
-              <summary className="cursor-pointer text-sm font-semibold">Additional product details (optional)</summary>
-              <div className="mt-4 grid gap-4 md:grid-cols-2">
-                {([
-                  ['slug', 'Slug'], ['description', 'Description'], ['shortDescription', 'Short description'],
-                  ['latinName', 'Latin name'], ['potSize', 'Pot size'], ['height', 'Display height'],
-                  ['unitOfMeasure', 'Unit of measure'], ['shape', 'Shape'], ['origin', 'Origin'],
-                  ['colorType', 'Color type'], ['potType', 'Pot type'], ['tags', 'Tags'], ['brand', 'Brand'],
-                  ['purchaseNote', 'Purchase note'], ['shippingClass', 'Shipping class'],
-                ] as const).map(([field, label]) => (
-                  <FormField key={field} htmlFor={`create-product-${field}`} label={label} error={errors[field]?.message}>
-                    <Input id={`create-product-${field}`} disabled={isBusy} {...register(field)} />
-                  </FormField>
-                ))}
-                {([
-                  ['salePrice', 'Sale price', '0.01'], ['weightKg', 'Weight (kg)', '0.001'],
-                  ['lengthCm', 'Length (cm)', '0.01'], ['widthCm', 'Width (cm)', '0.01'], ['heightCm', 'Height (cm)', '0.01'],
-                  ['lowStockAmount', 'Low-stock threshold', '1'], ['position', 'Display position', '1'],
-                ] as const).map(([field, label, step]) => (
-                  <FormField key={field} htmlFor={`create-product-${field}`} label={label} error={errors[field]?.message}>
-                    <Input id={`create-product-${field}`} type="number" step={step} aria-invalid={Boolean(errors[field])} aria-describedby={errors[field] ? `create-product-${field}-error` : undefined} disabled={isBusy} {...register(field, { setValueAs: parseOptionalNumberInput })} />
-                  </FormField>
-                ))}
-                {([
-                  ['backordersAllowed', 'Allow backorders'], ['published', 'Published'],
-                  ['featured', 'Featured'], ['allowReviews', 'Allow reviews'],
-                ] as const).map(([field, label]) => (
-                  <label key={field} className="flex items-center gap-2 text-sm text-text-primary">
-                    <input type="checkbox" disabled={isBusy} {...register(field)} />{label}
-                  </label>
-                ))}
+              <div className="grid gap-4 md:grid-cols-2">
+                <FormField htmlFor="create-product-name" label="Common name" error={errors.name?.message}>
+                  <Input id="create-product-name" placeholder="e.g. Areca palm" disabled={isBusy} aria-invalid={Boolean(errors.name)} {...register('name')} />
+                </FormField>
+                <FormField htmlFor="create-product-sku" label="SKU" error={errors.sku?.message}>
+                  <Input id="create-product-sku" placeholder="e.g. PAL-ARECA-120" disabled={isBusy} aria-invalid={Boolean(errors.sku)} {...register('sku')} />
+                </FormField>
+                <FormField htmlFor="create-product-latin-name" label="Botanical name (optional)" error={errors.latinName?.message}>
+                  <Input id="create-product-latin-name" placeholder="e.g. Dypsis lutescens" disabled={isBusy} {...register('latinName')} />
+                </FormField>
+                <FormField htmlFor="create-product-category" label="Category" error={errors.categoryId?.message}>
+                  <Select value={categoryId} onValueChange={(value) => setValue('categoryId', value, { shouldDirty: true, shouldValidate: true })} disabled={isBusy}>
+                    <SelectTrigger id="create-product-category" aria-invalid={Boolean(errors.categoryId)}><SelectValue placeholder="Select a category" /></SelectTrigger>
+                    <SelectContent>{categoriesQuery.data?.map((category) => <SelectItem key={category.id} value={category.id}>{category.name}</SelectItem>)}</SelectContent>
+                  </Select>
+                </FormField>
+                <FormField htmlFor="create-product-opening-stock" label="Opening quantity" error={errors.totalQuantity?.message}>
+                  <Input id="create-product-opening-stock" type="number" min="0" disabled={isBusy} aria-invalid={Boolean(errors.totalQuantity)} {...register('totalQuantity', { valueAsNumber: true })} />
+                </FormField>
+                <FormField htmlFor="create-product-unit" label="Unit of measure" error={errors.unitOfMeasure?.message}>
+                  <Input id="create-product-unit" list="product-units" disabled={isBusy} {...register('unitOfMeasure')} />
+                  <datalist id="product-units"><option value="Each" /><option value="Pot" /><option value="Tray" /><option value="Bag" /><option value="kg" /></datalist>
+                </FormField>
               </div>
-            </details>
+            </section>
 
-            <DialogFormActions
-              isSubmitting={isBusy}
-              submitLabel="Create Product"
-              submittingLabel={isUploadingImage ? 'Uploading...' : 'Creating...'}
-              onCancel={() => {
-                if (isBusy) return
-                setOpen(false)
-                resetDialog()
-              }}
-            />
+            <section className="border-t border-border pt-6" aria-labelledby="plant-specification-heading">
+              <div className="mb-4"><h3 id="plant-specification-heading" className="text-base font-semibold text-text-primary">Plant specification</h3><p className="mt-1 text-sm text-text-secondary">Optional for plants; leave blank for materials such as mulch or fertilizer.</p></div>
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                <FormField htmlFor="create-product-pot-size" label="Pot size" error={errors.potSize?.message}><Input id="create-product-pot-size" list="pot-size-options" placeholder="Select or enter a custom size" disabled={isBusy} {...register('potSize')} /><datalist id="pot-size-options">{POT_SIZE_OPTIONS.map((option) => <option key={option} value={option} />)}</datalist></FormField>
+                <FormField htmlFor="create-product-height" label="Height range" error={errors.height?.message}><Input id="create-product-height" list="height-options" placeholder="Select or enter a custom range" disabled={isBusy} {...register('height')} /><datalist id="height-options">{HEIGHT_OPTIONS.map((option) => <option key={option} value={option} />)}</datalist></FormField>
+                <FormField htmlFor="create-product-color" label="Color (optional)" error={errors.colorType?.message}><Input id="create-product-color" disabled={isBusy} {...register('colorType')} /></FormField>
+                <FormField htmlFor="create-product-variety" label="Variety (optional)" error={errors.variety?.message}><Input id="create-product-variety" disabled={isBusy} {...register('variety')} /></FormField>
+                <FormField htmlFor="create-product-grade" label="Grade (optional)" error={errors.grade?.message}><Input id="create-product-grade" disabled={isBusy} {...register('grade')} /></FormField>
+              </div>
+            </section>
+
+            <section className="border-t border-border pt-6" aria-labelledby="commercial-heading">
+              <div className="mb-4"><h3 id="commercial-heading" className="text-base font-semibold text-text-primary">Commercial details</h3><p className="mt-1 text-sm text-text-secondary">Prices are in QAR. Supplier and substitutes are optional.</p></div>
+              <div className="grid gap-4 md:grid-cols-2">
+                <FormField htmlFor="create-product-supplier" label="Supplier (optional)" error={errors.supplierName?.message}><Input id="create-product-supplier" disabled={isBusy} {...register('supplierName')} /></FormField>
+                <FormField htmlFor="create-product-cost-price" label="Cost price (QAR, optional)" error={errors.costPrice?.message}><Input id="create-product-cost-price" type="number" min="0" step="0.01" placeholder="0.00" disabled={isBusy} {...register('costPrice', { setValueAs: parseOptionalNumberInput })} /></FormField>
+                <FormField htmlFor="create-product-selling-price" label="Selling price (QAR)" error={errors.regularPrice?.message}><Input id="create-product-selling-price" type="number" min="0" step="0.01" disabled={isBusy} aria-invalid={Boolean(errors.regularPrice)} {...register('regularPrice', { valueAsNumber: true })} /></FormField>
+                <FormField htmlFor="create-product-substitutes" label="Substitute products (optional)" hint="Hold Ctrl or Command to select more than one product." error={errors.substituteProductIds?.message}>
+                  <select id="create-product-substitutes" multiple value={substituteProductIds} disabled={isBusy} onChange={(event) => setValue('substituteProductIds', Array.from(event.target.selectedOptions, (option) => option.value), { shouldDirty: true, shouldValidate: true })} className="min-h-28 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600">
+                    {products.map((product) => <option key={product.id} value={product.id}>{product.name} · {product.sku}</option>)}
+                  </select>
+                </FormField>
+              </div>
+            </section>
+
+            <section className="border-t border-border pt-6" aria-labelledby="media-heading">
+              <div className="mb-4"><h3 id="media-heading" className="text-base font-semibold text-text-primary">Product images</h3><p className="mt-1 text-sm text-text-secondary">Add up to 8 images. The first image is used as the primary product image.</p></div>
+              <div className="grid gap-4 md:grid-cols-[1fr_auto]">
+                <FormField htmlFor="create-product-image-url" label="Image URL (optional)" error={imageError ?? errors.images?.message}>
+                  <Input id="create-product-image-url" value={newImageUrl} onChange={(event) => setNewImageUrl(event.target.value)} placeholder="https://example.com/product.jpg" disabled={isBusy} />
+                </FormField>
+                <Button type="button" variant="secondary" className="self-end" disabled={isBusy} onClick={addImageUrl}>Add URL</Button>
+              </div>
+              <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-background px-4 py-6 text-sm font-medium text-text-secondary hover:bg-surface">
+                <ImagePlus className="size-4" /> Add image files
+                <Input className="sr-only" type="file" multiple accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" disabled={isBusy} onChange={addFiles} />
+              </label>
+              {imageUrls.length || selectedImages.length ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{imageUrls.map((image, index) => <ImagePreview key={image.url} src={image.url} label={`image ${index + 1}`} onRemove={() => setValue('images', imageUrls.filter((_, imageIndex) => imageIndex !== index), { shouldDirty: true, shouldValidate: true })} />)}{selectedImages.map((image) => <SelectedImagePreview key={image.previewUrl} image={image} onRemove={() => { URL.revokeObjectURL(image.previewUrl); setSelectedImages((current) => current.filter((selectedImage) => selectedImage.previewUrl !== image.previewUrl)) }} onRetry={() => void retrySelectedImage(image)} />)}</div> : null}
+              <p className="sr-only" aria-live="polite">{uploadAnnouncement}</p>
+            </section>
+
+            <section className="border-t border-border pt-6" aria-labelledby="online-heading">
+              <div className="mb-4"><h3 id="online-heading" className="text-base font-semibold text-text-primary">Online catalogue</h3><p className="mt-1 text-sm text-text-secondary">These settings are sent to WordPress after the product is saved.</p></div>
+              <div className="grid gap-4 md:grid-cols-2">
+                <FormField htmlFor="create-product-visibility" label="Catalog visibility" error={errors.catalogVisibility?.message}>
+                  <Select value={catalogVisibility} onValueChange={(value) => setValue('catalogVisibility', value as 'visible' | 'hidden', { shouldDirty: true })} disabled={isBusy}><SelectTrigger id="create-product-visibility"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="visible">Visible in catalog</SelectItem><SelectItem value="hidden">Hidden from catalog</SelectItem></SelectContent></Select>
+                </FormField>
+                <div className="space-y-3 pt-7 text-sm text-text-primary"><label className="flex items-center gap-2"><input type="checkbox" disabled={isBusy} {...register('published')} /> Visible on website</label><label className="flex items-center gap-2"><input type="checkbox" disabled={isBusy} {...register('featured')} /> Feature this product online</label></div>
+              </div>
+            </section>
+
+            <DialogFormActions isSubmitting={isBusy} submitLabel="Create product" submittingLabel={uploadImageMutation.isPending ? 'Uploading images...' : 'Creating product...'} onCancel={closeDialog} />
           </form>
-        )}
+        ) : null}
       </DialogContent>
     </Dialog>
   )

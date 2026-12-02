@@ -4,10 +4,37 @@ export type ImportField =
   | 'latinName'
   | 'potSize'
   | 'height'
+  | 'unitOfMeasure'
+  | 'shape'
+  | 'origin'
+  | 'colorType'
+  | 'variety'
+  | 'grade'
+  | 'potType'
+  | 'supplierName'
+  | 'description'
+  | 'shortDescription'
   | 'price'
+  | 'salePrice'
+  | 'costPrice'
+  | 'sellingPrice'
   | 'totalQuantity'
-  | 'imageUrl'
+  | 'lowStockAmount'
+  | 'backordersAllowed'
   | 'published'
+  | 'featured'
+  | 'catalogVisibility'
+  | 'tags'
+  | 'brand'
+  | 'weightKg'
+  | 'lengthCm'
+  | 'widthCm'
+  | 'heightCm'
+  | 'position'
+  | 'allowReviews'
+  | 'purchaseNote'
+  | 'shippingClass'
+  | 'imageUrl'
 
 export type ImportCellType = 'string' | 'number' | 'boolean' | 'date' | 'error' | 'formula' | 'merged' | 'empty'
 
@@ -177,7 +204,7 @@ export interface ImportSourceRowsResponse {
   total: number
   limit: number
   offset: number
-  rows: Array<{ sheetIndex: number; rowIndex: number; cells: ImportCell[] }>
+  rows: Array<{ sheetIndex: number; rowIndex: number; cells: ImportCell[]; image: { status: 'UPLOADED' | 'FAILED'; imageUrl?: string } | null }>
 }
 
 export interface ImportRowsResponse {
@@ -192,4 +219,5 @@ export interface ImportRowsQuery {
   offset?: number
   limit?: number
   status?: ImportRowStatus
+  sheetIndex?: number
 }

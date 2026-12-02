@@ -1,5 +1,10 @@
+export type InventoryWorkbookOptionalColumnKey =
+  | 'latinName' | 'potSize' | 'height' | 'unitOfMeasure' | 'shape' | 'origin' | 'colorType'
+  | 'variety' | 'grade' | 'potType' | 'supplierName' | 'salePrice' | 'imageUrl' | 'published'
+  | 'featured' | 'catalogVisibility' | 'tags' | 'brand' | 'costPrice'
+
 export interface SettingsData {
-  general: { appName: string; liveUpdates: boolean; inventoryAutosave: boolean }
+  general: { appName: string; liveUpdates: boolean; inventoryAutosave: boolean; inventoryWorkbookColumns: InventoryWorkbookOptionalColumnKey[] }
   accounting: { enabled: boolean; autoInvoice: boolean; strictPosting: boolean; defaultCurrency: string; defaultTaxRate: string; paymentTermsDays: number; timezone: string }
   connections: { storeUrl: string; mediaUsername: string; productSync: boolean }
   access: { sessionSeconds: number; errorEndpoint: string }

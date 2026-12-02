@@ -10,6 +10,16 @@ export interface ProductCategoryRef {
   name: string
 }
 
+export interface ProductImageInput {
+  url: string
+  altText?: string | null
+}
+
+export interface ProductImage extends ProductImageInput {
+  id: string
+  sortOrder: number
+}
+
 export type ScanResolveStatus = 'RESOLVED' | 'INVALID_PAYLOAD' | 'NOT_FOUND' | 'INACTIVE' | 'OUT_OF_STOCK'
 
 export interface ScannedProduct {
@@ -76,6 +86,7 @@ export interface Product {
   categoryId: string | null
   category: ProductCategoryRef | null
   imageUrl: string | null
+  images?: ProductImage[]
   isActive: boolean
   published: boolean
   featured: boolean
@@ -89,7 +100,10 @@ export interface Product {
   shape: string | null
   origin: string | null
   colorType: string | null
+  variety?: string | null
+  grade?: string | null
   potType: string | null
+  supplierName?: string | null
   weightKg: ProductDecimal | null
   lengthCm: ProductDecimal | null
   widthCm: ProductDecimal | null
@@ -161,10 +175,13 @@ export interface CreateProductPayload {
   categoryId?: string
   totalQuantity?: number
   imageUrl?: string
+  images?: ProductImageInput[]
+  substituteProductIds?: string[]
   woocommerceId?: number
   description?: string
   shortDescription?: string
   regularPrice?: number
+  costPrice?: number | null
   salePrice?: number | null
   stockStatus?: ProductStockStatus
   lowStockAmount?: number | null
@@ -181,7 +198,10 @@ export interface CreateProductPayload {
   shape?: string
   origin?: string
   colorType?: string
+  variety?: string
+  grade?: string
   potType?: string
+  supplierName?: string
   weightKg?: number | null
   lengthCm?: number | null
   widthCm?: number | null

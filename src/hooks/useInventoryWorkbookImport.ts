@@ -6,6 +6,7 @@ import {
   downloadInventoryImportErrors,
   getInventoryImportJob,
   getInventoryImportRows,
+  getInventoryImportSourceRows,
   previewInventoryWorkbookImport,
   retryInventoryWorkbookImport,
   uploadInventoryImportImages,
@@ -65,6 +66,19 @@ export function useInventoryImportJob(jobId: string | null, enabled = true) {
   return query
 }
 
+export function useInventoryImportSourceRows(
+  jobId: string | null,
+  params: { sheetIndex?: number; status?: ImportRowsQuery['status']; offset?: number; limit?: number },
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: ['inventory-workbook-import', 'source-rows', jobId ?? 'none', params],
+    queryFn: () => getInventoryImportSourceRows(jobId as string, params),
+    enabled: enabled && Boolean(jobId),
+    retry: false,
+  })
+}
+
 export function useInventoryImportRows(jobId: string | null, params: ImportRowsQuery, enabled = true) {
   return useQuery({
     queryKey: inventoryImportQueryKeys.rows(jobId ?? 'none', params),
@@ -81,9 +95,10 @@ export function useUploadInventoryWorkbookImport() {
   })
 }
 
-export function useUploadInventoryImportImages(jobId: string | null) {
+export function useUploadInventoryImportImages() {
   return useMutation({
-    mutationFn: (entries: ImportImageUploadEntry[]) => uploadInventoryImportImages(jobId as string, entries),
+    mutationFn: ({ jobId, entries }: { jobId: string; entries: ImportImageUploadEntry[] }) =>
+      uploadInventoryImportImages(jobId, entries),
     retry: false,
   })
 }

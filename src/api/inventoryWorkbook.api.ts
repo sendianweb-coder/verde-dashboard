@@ -70,14 +70,20 @@ export async function createInventoryGridProduct({
   return data.data
 }
 
-export async function uploadStagedInventoryImage({ image }: UploadStagedInventoryImagePayload): Promise<StagedInventoryImageUploadResult> {
+export async function uploadStagedInventoryImage({
+  image,
+  onProgress,
+}: UploadStagedInventoryImagePayload): Promise<StagedInventoryImageUploadResult> {
   const formData = new FormData()
   formData.append('image', image)
 
   const { data } = await apiClient.post<ApiSuccessResponse<StagedInventoryImageUploadResult>>(
     '/inventory/images/staged',
     formData,
-    { headers: { 'Content-Type': undefined } },
+    {
+      headers: { 'Content-Type': undefined },
+      onUploadProgress: onProgress,
+    },
   )
 
   return data.data

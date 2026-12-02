@@ -21,19 +21,23 @@ import type {
   UploadStagedInventoryImagePayload,
 } from '@/types/inventoryWorkbook'
 import type { CreateCategoryPayload } from '@/types/category'
+import type { UserRole } from '@/types/auth'
+import { useAuthStore } from '@/store/authStore'
 
 const INVENTORY_WORKBOOK_STALE_TIME = 30_000
 
 export const inventoryWorkbookQueryKeys = {
   all: ['inventory-workbook'] as const,
-  category: (category: string) => ['inventory-workbook', 'category', category] as const,
+  workbook: (role: UserRole | null) => ['inventory-workbook', 'workbook', role ?? 'anonymous'] as const,
+  category: (category: string, role: UserRole | null) => ['inventory-workbook', 'category', category, role ?? 'anonymous'] as const,
 }
 
 export function useInventoryWorkbook(category?: string) {
+  const role = useAuthStore((state) => state.role)
   return useQuery({
-    queryKey: category ? inventoryWorkbookQueryKeys.category(category) : inventoryWorkbookQueryKeys.all,
+    queryKey: category ? inventoryWorkbookQueryKeys.category(category, role) : inventoryWorkbookQueryKeys.workbook(role),
     queryFn: () => getInventoryWorkbook(category ? { category } : { categories: 'all' }),
-    enabled: category === undefined || Boolean(category),
+    enabled: Boolean(role) && (category === undefined || Boolean(category)),
     staleTime: INVENTORY_WORKBOOK_STALE_TIME,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,

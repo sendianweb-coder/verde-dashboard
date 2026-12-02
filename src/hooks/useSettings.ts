@@ -22,6 +22,7 @@ export function useUpdateSettings() {
     onSuccess: (saved) => {
       client.setQueryData(settingsQueryKeys.admin, saved)
       void client.invalidateQueries({ queryKey: ['settings'] })
+      void client.invalidateQueries({ queryKey: ['inventory-workbook'] })
       for (const key of ['accounts', 'projects', 'projectHub', 'products', 'invoices']) void client.invalidateQueries({ queryKey: [key] })
     },
   })

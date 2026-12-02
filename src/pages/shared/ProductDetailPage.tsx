@@ -28,17 +28,17 @@ function formatMeasurement(value: ProductDecimal | null | undefined, unit: strin
 }
 
 function formatPrice(value: ProductDecimal | null | undefined) {
-  if (value === null || value === undefined) return 'Not provided'
+  if (value === null || value === undefined) return '--'
   const price = Number(value)
-  return Number.isFinite(price) ? `QAR ${price.toFixed(2)}` : 'Not provided'
+  return Number.isFinite(price) ? `QAR ${price.toFixed(2)}` : '--'
 }
 
 function formatDate(value: string | null | undefined) {
-  return value ? new Date(value).toLocaleString() : 'Not provided'
+  return value ? new Date(value).toLocaleString() : '--'
 }
 
 function detailValue(value: string | number | null | undefined) {
-  return value === null || value === undefined || String(value).trim() === '' ? 'Not provided' : String(value)
+  return value === null || value === undefined || String(value).trim() === '' ? '--' : String(value)
 }
 
 function getProductAttributes(product: Product) {
@@ -173,16 +173,16 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
         subtitle={`SKU ${product.sku} · ${product.category?.name ?? 'Uncategorized'}`}
         action={
           <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="secondary" onClick={() => navigate(backPath)}>Back</Button>
             {showStockAdjustment ? <Button asChild variant="outline"><a href="#product-stock-adjustment">Adjust stock</a></Button> : null}
             {canEdit && productQuery.data ? <Button type="button" onClick={() => setEditProductId(productQuery.data!.id)}>Edit product</Button> : null}
-            <Button type="button" variant="secondary" onClick={() => navigate(backPath)}>Back</Button>
           </div>
         }
       />
 
       <section className="grid gap-4 sm:grid-cols-[minmax(10rem,0.4fr)_1fr]">
         <article className="flex min-h-44 items-center justify-center rounded-xl border border-border bg-surface-raised p-4">
-          {product.imageUrl ? <img src={product.imageUrl} alt={`${product.name} product`} className="max-h-56 w-full object-contain" /> : <p className="text-sm text-text-muted">Image: Not provided</p>}
+          {product.imageUrl ? <img src={product.imageUrl} alt={`${product.name} product`} className="max-h-56 w-full object-contain" /> : <p className="text-sm text-text-muted">Image: --</p>}
         </article>
         <div className="grid gap-4 sm:grid-cols-3">
           <article className="rounded-xl border border-border bg-surface-raised p-5">
@@ -273,7 +273,7 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
           {(['attributes', 'meta'] as const).map((field) => (
             <div key={field}>
               <h3 className="text-xs font-medium capitalize text-text-secondary">{field} JSON</h3>
-              <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-background p-3 text-xs text-text-primary">{product[field] ? JSON.stringify(product[field], null, 2) : 'Not provided'}</pre>
+              <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-background p-3 text-xs text-text-primary">{product[field] ? JSON.stringify(product[field], null, 2) : '--'}</pre>
             </div>
           ))}
         </div>

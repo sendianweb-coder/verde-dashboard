@@ -32,7 +32,7 @@ export async function getInventoryImportJob(jobId: string): Promise<ImportJobSta
 
 export async function getInventoryImportSourceRows(
   jobId: string,
-  params: { sheetIndex: number; offset?: number; limit?: number },
+  params: { sheetIndex?: number; status?: ImportRowsQuery['status']; offset?: number; limit?: number } = {},
 ): Promise<ImportSourceRowsResponse> {
   const { data } = await apiClient.get<ApiSuccessResponse<ImportSourceRowsResponse>>(
     `${BASE}/${encodeURIComponent(jobId)}/source-rows`,

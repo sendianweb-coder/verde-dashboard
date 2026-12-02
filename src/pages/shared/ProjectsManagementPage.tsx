@@ -1,7 +1,7 @@
 import type { ColumnDef } from '@tanstack/react-table'
 import type { FormEvent } from 'react'
 import { useDeferredValue, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Eye, Filter, MoreHorizontal, Pencil, Power, Shapes, UsersRound } from 'lucide-react'
 
@@ -196,7 +196,6 @@ function AssignedUsersField({ idPrefix, selectedUserIds, initialUsers = EMPTY_AS
 }
 
 export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManagementPageProps) {
-  const navigate = useNavigate()
   const currentUserRole = useAuthStore((state) => state.user?.role)
   const canManageProjectDetails = currentUserRole === 'ADMIN' || currentUserRole === 'STORE_KEEPER' || currentUserRole === 'EMPLOYEE'
   const canManageAssignments = currentUserRole === 'ADMIN'
@@ -302,31 +301,21 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
         id: 'actions',
         cell: ({ row }) => (
           <div className="flex items-center justify-end gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-8"
-              aria-label={`View ${row.original.name}`}
-              title="View project"
-              onClick={() => navigate(`${projectDetailBasePath}/${row.original.id}`)}
-            >
-              <Eye className="size-4" />
-            </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="icon" className="size-8" aria-label="Open project actions">
-                <MoreHorizontal className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
-              <DropdownMenuLabel>Actions</DropdownMenuLabel>
-              <DropdownMenuItem onSelect={() => navigate(`${projectDetailBasePath}/${row.original.id}`)}>
+            <Button asChild type="button" variant="outline" size="sm" className="h-8">
+              <Link to={`${projectDetailBasePath}/${row.original.id}`}>
                 <Eye className="size-4" />
-                View project
-              </DropdownMenuItem>
-              {canManageProjectDetails ? (
-                <>
+                View
+              </Link>
+            </Button>
+            {canManageProjectDetails ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="ghost" size="icon" className="size-8" aria-label="Open project actions">
+                    <MoreHorizontal className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-44">
+                  <DropdownMenuLabel>Actions</DropdownMenuLabel>
                   <DropdownMenuItem
                     onSelect={() => {
                       setEditingProject(row.original)
@@ -350,15 +339,14 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
                     <Power className="size-4" />
                     Deactivate
                   </DropdownMenuItem>
-                </>
-              ) : null}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
           </div>
         ),
       },
     ],
-    [canManageProjectDetails, navigate, projectDetailBasePath],
+    [canManageProjectDetails, projectDetailBasePath],
   )
 
   const handleCreateProject = async (event: FormEvent<HTMLFormElement>) => {
