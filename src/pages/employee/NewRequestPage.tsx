@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { ChevronLeft, ChevronRight, Filter, QrCode, Search, X } from 'lucide-react'
 import { useDeferredValue, useMemo, useRef, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -33,7 +33,10 @@ export function EmployeeNewRequestPage() {
   const [newProjectName, setNewProjectName] = useState('')
   const [newProjectDescription, setNewProjectDescription] = useState('')
   const [selectedProject, setSelectedProject] = useState<{ id: string; name: string } | null>(null)
-  const [search, setSearch] = useState('')
+  const [searchParams] = useSearchParams()
+  const searchParam = searchParams.get('search')?.trim() ?? ''
+  const [search, setSearch] = useState(searchParam)
+  const [appliedSearchParam, setAppliedSearchParam] = useState(searchParam)
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [stockFilter, setStockFilter] = useState<ProductStockFilter>('all')
   const [pageIndex, setPageIndex] = useState(0)
@@ -42,6 +45,12 @@ export function EmployeeNewRequestPage() {
   const [highlightedProductId, setHighlightedProductId] = useState<string | null>(null)
   const highlightTimeoutRef = useRef<number | null>(null)
   const deferredSearch = useDeferredValue(search)
+
+  if (searchParam !== appliedSearchParam) {
+    setAppliedSearchParam(searchParam)
+    setSearch(searchParam)
+    setPageIndex(0)
+  }
 
   const categoriesQuery = useCategories()
   const createRequestMutation = useCreateRequest()

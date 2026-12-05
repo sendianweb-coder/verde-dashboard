@@ -4,7 +4,6 @@ import { useNavigate } from 'react-router-dom'
 
 import { PageHeader } from '@/components/layout/PageHeader'
 import { DataTable } from '@/components/shared/DataTable'
-import { QuickRequestDialog } from '@/components/shared/QuickRequestDialog'
 import { StatusBadge } from '@/components/shared/StatusBadge'
 import { Button } from '@/components/ui/button'
 import { useMyRequests } from '@/hooks/useRequests'
@@ -15,7 +14,9 @@ const requestStatusFilters: Array<{ label: string; value: 'ALL' | RequestStatus 
   { label: 'All', value: 'ALL' },
   { label: 'Pending', value: 'PENDING' },
   { label: 'Approved', value: 'APPROVED' },
+  { label: 'Picked up', value: 'PICKED_UP' },
   { label: 'Completed', value: 'COMPLETED' },
+  { label: 'Rejected', value: 'REJECTED' },
   { label: 'Canceled', value: 'CANCELED' },
 ]
 
@@ -67,7 +68,11 @@ export function EmployeeRequestsPage() {
       <PageHeader
         title="My Requests"
         subtitle="Track all your internal requests by status"
-        action={<QuickRequestDialog />}
+        action={
+          <Button type="button" onClick={() => navigate('/employee/requests/new')}>
+            New Request
+          </Button>
+        }
       />
 
       <div className="flex flex-wrap gap-2">

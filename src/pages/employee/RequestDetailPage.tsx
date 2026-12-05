@@ -36,6 +36,25 @@ function formatRequestDateTime(value: string) {
   return detailDateTimeFormatter.format(new Date(value))
 }
 
+const itemIssueReasonLabels: Record<NonNullable<InternalRequestItem['issueReason']>, string> = {
+  OUT_OF_STOCK: 'Out of stock',
+  DAMAGED: 'Damaged',
+  MISSING: 'Missing',
+  OTHER: 'Other issue',
+}
+
+function formatItemQuantity(value: number | null | undefined) {
+  return value == null ? '—' : value
+}
+
+function getItemIssueLabel(item: InternalRequestItem) {
+  if (item.issueReason) {
+    return itemIssueReasonLabels[item.issueReason]
+  }
+
+  return item.itemStatus === 'REJECTED' ? 'Rejected' : null
+}
+
 function ProductMarker({ item }: { item: InternalRequestItem }) {
   return item.product.imageUrl ? (
     <img src={item.product.imageUrl} alt={item.product.name} className="size-10 rounded-lg border border-border bg-surface object-cover" loading="lazy" />
@@ -169,6 +188,9 @@ export function EmployeeRequestDetailPage() {
                 <th scope="col">#</th>
                 <th scope="col">Items</th>
                 <th scope="col">Requested</th>
+                <th scope="col">Approved</th>
+                <th scope="col">Fulfilled</th>
+                <th scope="col">Returned</th>
                 <th scope="col">Left in Stock</th>
               </tr>
             </thead>
@@ -176,8 +198,19 @@ export function EmployeeRequestDetailPage() {
               {request.items.map((item, index) => (
                 <tr key={item.id}>
                   <td>{index + 1}</td>
-                  <td>{item.product.name}</td>
+                  <td>
+                    <div>{item.product.name}</div>
+                    {getItemIssueLabel(item) ? (
+                      <div className="request-print-muted">
+                        {getItemIssueLabel(item)}
+                        {item.issueComment ? `: ${item.issueComment}` : ''}
+                      </div>
+                    ) : null}
+                  </td>
                   <td>{item.quantity}</td>
+                  <td>{formatItemQuantity(item.approvedQuantity)}</td>
+                  <td>{formatItemQuantity(item.fulfilledQuantity)}</td>
+                  <td>{formatItemQuantity(item.returnedQuantity)}</td>
                   <td>{item.currentStock.availableQuantity}</td>
                 </tr>
               ))}
@@ -325,12 +358,30 @@ export function EmployeeRequestDetailPage() {
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-text-primary">{item.product.name}</p>
                   <p className="text-xs text-text-muted">SKU {item.product.sku || 'N/A'}</p>
+                  {getItemIssueLabel(item) ? (
+                    <p className="mt-1 text-xs font-medium text-error">
+                      {getItemIssueLabel(item)}
+                      {item.issueComment ? `: ${item.issueComment}` : ''}
+                    </p>
+                  ) : null}
                 </div>
               </div>
-              <dl className="grid grid-cols-2 gap-2 text-right sm:min-w-[240px]">
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-right sm:min-w-[360px] sm:grid-cols-5">
                 <div>
                   <dt className="text-xs text-text-muted">Requested</dt>
                   <dd className="text-sm font-medium tabular-nums text-text-primary">{item.quantity}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-text-muted">Approved</dt>
+                  <dd className="text-sm font-medium tabular-nums text-text-primary">{formatItemQuantity(item.approvedQuantity)}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-text-muted">Fulfilled</dt>
+                  <dd className="text-sm font-medium tabular-nums text-text-primary">{formatItemQuantity(item.fulfilledQuantity)}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-text-muted">Returned</dt>
+                  <dd className="text-sm font-medium tabular-nums text-text-primary">{formatItemQuantity(item.returnedQuantity)}</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-text-muted">Left in Stock</dt>

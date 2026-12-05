@@ -1,17 +1,16 @@
+import { useNavigate } from 'react-router-dom'
+
 import { PageHeader } from '@/components/layout/PageHeader'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { PageSkeleton } from '@/components/shared/PageSkeleton'
-import { QuickRequestDialog } from '@/components/shared/QuickRequestDialog'
 import { StatusBadge } from '@/components/shared/StatusBadge'
+import { Button } from '@/components/ui/button'
 import { useMyRequests } from '@/hooks/useRequests'
 import { getErrorMessage } from '@/lib/errors'
-import type { InternalRequest } from '@/types/request'
-
-function getCompletedDate(request: InternalRequest) {
-  return [...(request.history ?? [])].reverse().find((event) => event.action === 'COMPLETED')?.createdAt ?? request.createdAt
-}
+import { sortByMostRecentCompletion } from '@/lib/requestDates'
 
 export function EmployeeDashboardPage() {
+  const navigate = useNavigate()
   const myRequestsQuery = useMyRequests()
 
   if (myRequestsQuery.isLoading) {
@@ -35,15 +34,21 @@ export function EmployeeDashboardPage() {
   const approvedCount = thisMonthRequests.filter((request) => request.status === 'APPROVED').length
   const completedCount = thisMonthRequests.filter((request) => request.status === 'COMPLETED').length
 
-  const activeRequests = requests.filter((request) => request.status === 'PENDING' || request.status === 'APPROVED').slice(0, 6)
-  const recentCompletedRequests = requests.filter((request) => request.status === 'COMPLETED').slice(0, 5)
+  const activeRequests = requests
+    .filter((request) => request.status === 'PENDING' || request.status === 'APPROVED' || request.status === 'PICKED_UP')
+    .slice(0, 6)
+  const recentCompletedRequests = sortByMostRecentCompletion(requests.filter((request) => request.status === 'COMPLETED')).slice(0, 5)
 
   return (
     <section className="space-y-6">
       <PageHeader
         title="Employee Dashboard"
         subtitle="Track your requests and create new material requests"
-        action={<QuickRequestDialog />}
+        action={
+          <Button type="button" onClick={() => navigate('/employee/requests/new')}>
+            New Request
+          </Button>
+        }
       />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -69,7 +74,7 @@ export function EmployeeDashboardPage() {
         <section className="rounded-xl border border-border bg-surface-raised p-5">
           <h2 className="text-lg font-semibold text-text-primary">Active requests</h2>
           {activeRequests.length === 0 ? (
-            <EmptyState title="No active requests" description="You currently have no pending or approved requests." />
+            <EmptyState title="No active requests" description="You currently have no pending, approved, or picked up requests." />
           ) : (
             <div className="mt-4 space-y-3">
               {activeRequests.map((request) => (
@@ -103,7 +108,9 @@ export function EmployeeDashboardPage() {
                     </div>
                     <StatusBadge status={request.status} />
                   </div>
-                  <p className="mt-2 text-xs text-text-muted">Completed {new Date(getCompletedDate(request)).toLocaleDateString()}</p>
+                  <p className="mt-2 text-xs text-text-muted">
+                    {request.completedAt ? `Completed ${new Date(request.completedAt).toLocaleDateString()}` : 'Completion date unavailable'}
+                  </p>
                 </article>
               ))}
             </div>

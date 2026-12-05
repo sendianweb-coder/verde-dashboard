@@ -27,6 +27,8 @@ interface ProductScanSheetProps {
 
 type ScannerState = 'idle' | 'starting' | 'scanning' | 'resolving' | 'permission-denied' | 'unsupported' | 'network-error'
 
+type CameraState = Exclude<ScannerState, 'resolving' | 'network-error'>
+
 type ScanFeedbackTone = 'neutral' | 'success' | 'warning' | 'error'
 
 interface ScanLogEntry {
@@ -97,6 +99,7 @@ const normalizeScanKey = (code: string) => code.trim().toUpperCase()
 export function ProductScanSheet({ open, selectedProductIds, onOpenChange, onResolvedItems }: ProductScanSheetProps) {
   const scannerElementId = useMemo(() => `product-scan-reader-${Math.random().toString(36).slice(2)}`, [])
   const scannerRef = useRef<Html5Qrcode | null>(null)
+  const cameraStateRef = useRef<CameraState>('idle')
   const queuedCodesRef = useRef<string[]>([])
   const isResolvingRef = useRef(false)
   const lastScannedAtRef = useRef(new Map<string, number>())
@@ -196,7 +199,7 @@ export function ProductScanSheet({ open, selectedProductIds, onOpenChange, onRes
           })
         }
 
-        setScannerState('scanning')
+        setScannerState(cameraStateRef.current)
       } catch (error) {
         const message = getErrorMessage(error, { context: 'load' })
         setFailedBatch(codes)
@@ -234,6 +237,7 @@ export function ProductScanSheet({ open, selectedProductIds, onOpenChange, onRes
   useEffect(() => {
     if (!open) {
       queuedCodesRef.current = []
+      cameraStateRef.current = 'idle'
       setScannerState('idle')
       setScanFeedback({
         tone: 'neutral',
@@ -251,20 +255,23 @@ export function ProductScanSheet({ open, selectedProductIds, onOpenChange, onRes
     })
 
     if (typeof window === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      cameraStateRef.current = 'unsupported'
       setScannerState('unsupported')
       return
     }
 
     const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
     if (!window.isSecureContext && !isLocalhost) {
+      cameraStateRef.current = 'unsupported'
       setScannerState('unsupported')
       return
     }
 
     let cancelled = false
+    cameraStateRef.current = 'starting'
     setScannerState('starting')
 
-    void import('html5-qrcode')
+    const startPromise = import('html5-qrcode')
       .then(({ Html5Qrcode, Html5QrcodeSupportedFormats }) => {
         if (cancelled) {
           return
@@ -283,8 +290,11 @@ export function ProductScanSheet({ open, selectedProductIds, onOpenChange, onRes
           () => undefined,
         )
       })
+
+    void startPromise
       .then(() => {
         if (!cancelled) {
+          cameraStateRef.current = 'scanning'
           setScannerState('scanning')
         }
       })
@@ -294,7 +304,9 @@ export function ProductScanSheet({ open, selectedProductIds, onOpenChange, onRes
         }
 
         const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase()
-        setScannerState(message.includes('permission') || message.includes('notallowed') ? 'permission-denied' : 'unsupported')
+        const nextState = message.includes('permission') || message.includes('notallowed') ? 'permission-denied' : 'unsupported'
+        cameraStateRef.current = nextState
+        setScannerState(nextState)
       })
 
     return () => {
@@ -306,8 +318,9 @@ export function ProductScanSheet({ open, selectedProductIds, onOpenChange, onRes
         return
       }
 
-      const stopPromise = currentScanner.isScanning ? currentScanner.stop() : Promise.resolve()
-      void stopPromise
+      void startPromise
+        .catch(() => undefined)
+        .then(() => (currentScanner.isScanning ? currentScanner.stop() : undefined))
         .catch(() => undefined)
         .then(() => currentScanner.clear())
         .catch(() => undefined)
@@ -335,14 +348,13 @@ export function ProductScanSheet({ open, selectedProductIds, onOpenChange, onRes
     void resolveCodes(failedBatch)
   }
 
-  const stateTone: ScanFeedbackTone =
-    scannerState === 'scanning' || scannerState === 'network-error'
-      ? scanFeedback.tone
-      : scannerState === 'permission-denied' || scannerState === 'unsupported'
-        ? 'warning'
-        : 'neutral'
-  const stateLabel = scannerState === 'scanning' || scannerState === 'network-error' ? scanFeedback.label : scannerStateCopy[scannerState]
-  const stateMessage = scannerState === 'scanning' || scannerState === 'network-error' ? scanFeedback.message : scannerStateCopy[scannerState]
+  const isCameraUnavailable = scannerState === 'permission-denied' || scannerState === 'unsupported'
+  const showResolutionFeedback =
+    scannerState !== 'resolving' &&
+    (scannerState === 'scanning' || scannerState === 'network-error' || (isCameraUnavailable && scanFeedback.tone !== 'neutral'))
+  const stateTone: ScanFeedbackTone = showResolutionFeedback ? scanFeedback.tone : isCameraUnavailable ? 'warning' : 'neutral'
+  const stateLabel = showResolutionFeedback ? scanFeedback.label : scannerStateCopy[scannerState]
+  const stateMessage = showResolutionFeedback ? scanFeedback.message : scannerStateCopy[scannerState]
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>

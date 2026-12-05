@@ -86,6 +86,7 @@ export interface InternalRequest {
   status: RequestStatus
   notes: string | null
   createdAt: string
+  completedAt?: string | null
   items: InternalRequestItem[]
   requester: {
     id: string

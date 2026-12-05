@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Eye, EyeOff, KeyRound, Menu, Search, Settings, User } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useForm } from 'react-hook-form'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -32,6 +32,8 @@ export function Topbar({ onOpenMobileNav }: TopbarProps) {
   const navigate = useNavigate()
   const logoutMutation = useLogout()
   const changePasswordMutation = useChangePassword()
+  const [searchQuery, setSearchQuery] = useState('')
+  const [isProfileOpen, setIsProfileOpen] = useState(false)
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false)
   const [showCurrentPassword, setShowCurrentPassword] = useState(false)
   const [showNewPassword, setShowNewPassword] = useState(false)
@@ -66,6 +68,17 @@ export function Topbar({ onOpenMobileNav }: TopbarProps) {
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'logout' }))
     }
+  }
+
+  const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const query = searchQuery.trim()
+
+    if (!query || user?.role !== 'EMPLOYEE') {
+      return
+    }
+
+    navigate(`/employee/requests/new?search=${encodeURIComponent(query)}`)
   }
 
   const closeChangePasswordDialog = () => {
@@ -104,14 +117,16 @@ export function Topbar({ onOpenMobileNav }: TopbarProps) {
             <Menu className="h-5 w-5" />
           </Button>
 
-          <div className="relative w-52 sm:w-64">
+          <form role="search" className="relative w-52 sm:w-64" onSubmit={handleSearchSubmit}>
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
             <Input
-              aria-label="Search"
-              placeholder="Search..."
+              aria-label="Search product catalog"
+              placeholder="Search products..."
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
               className="h-9 rounded-lg border-border bg-surface pl-9 text-sm text-text-primary placeholder:text-text-muted"
             />
-          </div>
+          </form>
         </div>
 
         <div className="flex items-center gap-3">
@@ -143,7 +158,7 @@ export function Topbar({ onOpenMobileNav }: TopbarProps) {
                   Settings
                 </DropdownMenuItem>
               ) : null}
-              <DropdownMenuItem className="cursor-pointer text-text-primary">
+              <DropdownMenuItem className="cursor-pointer text-text-primary" onSelect={() => setIsProfileOpen(true)}>
                 <User className="h-4 w-4 text-text-secondary" />
                 My Profile
               </DropdownMenuItem>
@@ -259,6 +274,36 @@ export function Topbar({ onOpenMobileNav }: TopbarProps) {
               onCancel={closeChangePasswordDialog}
             />
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={isProfileOpen} onOpenChange={setIsProfileOpen}>
+        <DialogContent className="sm:max-w-[425px]">
+          <DialogHeader>
+            <DialogTitle>My profile</DialogTitle>
+            <DialogDescription>Your signed-in account details.</DialogDescription>
+          </DialogHeader>
+
+          <dl className="space-y-3">
+            <div>
+              <dt className="text-xs font-medium text-text-muted">Name</dt>
+              <dd className="mt-1 text-sm text-text-primary">{user?.name ?? 'Unavailable'}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium text-text-muted">Email</dt>
+              <dd className="mt-1 text-sm text-text-primary">{user?.email ?? 'Unavailable'}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium text-text-muted">Role</dt>
+              <dd className="mt-1 text-sm text-text-primary">{user?.role ?? 'Unavailable'}</dd>
+            </div>
+          </dl>
+
+          <div className="flex justify-end">
+            <Button type="button" variant="secondary" onClick={() => setIsProfileOpen(false)}>
+              Close
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </>
