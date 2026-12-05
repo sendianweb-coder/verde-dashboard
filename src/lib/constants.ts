@@ -42,7 +42,6 @@ export const NAV_ITEMS: Record<UserRole, NavItem[]> = {
     { label: 'Projects', path: '/store-keeper/projects', icon: FolderKanban },
     { label: 'Requests', path: '/store-keeper/requests', icon: ClipboardList },
     { label: 'Products', path: '/store-keeper/inventory', icon: Package },
-    { label: 'Inventory Grid', path: '/store-keeper/inventory-grid', icon: Boxes },
     { label: 'Orders', path: '/store-keeper/orders', icon: Receipt },
     { label: 'Accounts Ledger', path: '/accounts/ledger', icon: BookOpen },
     { label: 'Accounts Invoices', path: '/accounts/invoices', icon: Receipt },
