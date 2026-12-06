@@ -283,7 +283,7 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
         <section id="product-stock-adjustment" className="scroll-mt-6 rounded-xl border border-border bg-surface-raised p-5">
           <h2 className="text-lg font-semibold text-text-primary">Stock adjustment</h2>
           <div className="mt-4 grid gap-3 sm:grid-cols-[180px_1fr_auto]">
-            <Input type="number" value={delta} onChange={(event) => setDelta(Number(event.target.value))} />
+            <Input type="number" step="0.001" value={delta} onChange={(event) => setDelta(Number(event.target.value))} />
             <Input placeholder="Adjustment note" value={note} onChange={(event) => setNote(event.target.value)} />
             <Button type="button" onClick={handleAdjustStock} disabled={adjustStockMutation.isPending || !note.trim()}>
               {adjustStockMutation.isPending ? 'Saving...' : 'Apply'}

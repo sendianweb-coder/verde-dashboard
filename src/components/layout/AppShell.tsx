@@ -13,6 +13,7 @@ import { Topbar } from './Topbar'
 
 export function AppShell() {
   const role = useAuthStore((state) => state.user?.role)
+  const userId = useAuthStore((state) => state.user?.id)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const runtime = useRuntimeSettings()
   const sseEnabled = runtime.data?.general.liveUpdates === true
@@ -21,7 +22,7 @@ export function AppShell() {
     return () => setRuntimePreferences(undefined)
   }, [runtime.data])
 
-  useSSE(sseEnabled && (role === 'ADMIN' || role === 'STORE_KEEPER'))
+  useSSE(sseEnabled && (role === 'ADMIN' || role === 'STORE_KEEPER' || role === 'EMPLOYEE'), userId, role)
 
   return (
     <div className="min-h-screen bg-page lg:flex">

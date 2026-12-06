@@ -1,7 +1,11 @@
 import { z } from 'zod'
 
+import { hasQuantityScale, MAX_QUANTITY } from './quantity.ts'
+
 const roleSchema = z.enum(['ADMIN', 'STORE_KEEPER', 'EMPLOYEE', 'ACCOUNTANT'])
 const orderStatusSchema = z.enum(['PENDING', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED'])
+const quantitySchema = z.number().finite().nonnegative().max(MAX_QUANTITY).refine(hasQuantityScale, 'Quantity can have up to 3 decimal places.')
+const positiveQuantitySchema = quantitySchema.min(0.001, 'Quantity must be greater than zero.')
 
 export const loginSchema = z.object({
   email: z.email('Please enter a valid email address.'),
@@ -41,7 +45,7 @@ export const createProductSchema = z.object({
   categoryId: z.string().min(1, 'Category is required.'),
   regularPrice: z.number().finite().nonnegative().refine((value) => Number(value.toFixed(2)) === value, 'Selling price can have up to 2 decimal places.'),
   costPrice: z.number().finite().nonnegative().nullable(),
-  totalQuantity: z.number().int().min(0, 'Opening quantity cannot be negative.'),
+  totalQuantity: quantitySchema.min(0, 'Opening quantity cannot be negative.'),
   unitOfMeasure: z.string().trim().min(1, 'Unit of measure is required.'),
   imageUrl: z.string(),
   images: z.array(productImageInputSchema).max(8, 'Add up to 8 images.'),
@@ -98,7 +102,7 @@ export const updateProductSchema = z.object({
   imageUrl: productHttpImageUrl,
   regularPrice: z.number().finite().nonnegative().refine((value) => Number(value.toFixed(2)) === value, 'Price can have up to 2 decimal places.'),
   salePrice: z.number().finite().nonnegative().nullable().refine((value) => value === null || Number(value.toFixed(2)) === value, 'Sale price can have up to 2 decimal places.'),
-  lowStockAmount: z.number().int().nonnegative().nullable(),
+  lowStockAmount: quantitySchema.nullable(),
   backordersAllowed: z.boolean(),
   published: z.boolean(),
   featured: z.boolean(),
@@ -124,7 +128,7 @@ export const updateProductCostingSchema = z.object({
 }).strict()
 
 export const stockAdjustmentSchema = z.object({
-  delta: z.number().int(),
+  delta: z.number().finite().min(-MAX_QUANTITY).max(MAX_QUANTITY).refine(hasQuantityScale, 'Quantity can have up to 3 decimal places.'),
   note: z.string().min(5, 'Note must be at least 5 characters.').optional(),
 })
 
@@ -141,8 +145,8 @@ export const createProjectSchema = z.object({
 
 const createRequestItemSchema = z.object({
   productId: z.string().min(1, 'Product is required.'),
-  quantity: z.number().int().min(1, 'Quantity must be at least 1.'),
-  availableQuantity: z.number().int().min(0).optional(),
+  quantity: positiveQuantitySchema,
+  availableQuantity: quantitySchema.optional(),
 })
 
 export const createRequestSchema = z.object({

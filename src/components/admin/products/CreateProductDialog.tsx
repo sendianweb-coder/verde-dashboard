@@ -351,7 +351,7 @@ export function CreateProductDialog({ onCreate, children }: CreateProductDialogP
                   </Select>
                 </FormField>
                 <FormField htmlFor="create-product-opening-stock" label="Opening quantity" error={errors.totalQuantity?.message}>
-                  <Input id="create-product-opening-stock" type="number" min="0" disabled={isBusy} aria-invalid={Boolean(errors.totalQuantity)} {...register('totalQuantity', { valueAsNumber: true })} />
+                  <Input id="create-product-opening-stock" type="number" min="0" step="0.001" disabled={isBusy} aria-invalid={Boolean(errors.totalQuantity)} {...register('totalQuantity', { valueAsNumber: true })} />
                 </FormField>
                 <FormField htmlFor="create-product-unit" label="Unit of measure" error={errors.unitOfMeasure?.message}>
                   <Input id="create-product-unit" list="product-units" disabled={isBusy} {...register('unitOfMeasure')} />

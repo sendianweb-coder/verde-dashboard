@@ -3,15 +3,17 @@ import { buildUpdateProductPayload, getOrUploadProductImageUrl, getProductEditDe
 import { createProductSchema, updateProductSchema } from './validators.ts'
 
 const createDefaults = {
-  name: 'Olive', sku: 'olive-1', categoryId: 'trees', regularPrice: 0, totalQuantity: 0, imageUrl: '',
-  description: '', shortDescription: '', latinName: '', potSize: '', height: '', unitOfMeasure: '', shape: '', origin: '', colorType: '', potType: '',
+  name: 'Olive', sku: 'olive-1', categoryId: 'trees', regularPrice: 0, costPrice: null, totalQuantity: 0, imageUrl: '', images: [], substituteProductIds: [],
+  description: '', shortDescription: '', latinName: '', potSize: '', height: '', unitOfMeasure: 'Each', shape: '', origin: '', colorType: '', potType: '', variety: '', grade: '', supplierName: '', catalogVisibility: 'visible',
   slug: '', tags: '', brand: '', purchaseNote: '', shippingClass: '', salePrice: null, weightKg: null, lengthCm: null, widthCm: null, heightCm: null,
   lowStockAmount: null, position: null, backordersAllowed: false, published: true, featured: false, allowReviews: true,
 }
 assert.equal(createProductSchema.safeParse(createDefaults).success, true)
 assert.equal(createProductSchema.safeParse({ ...createDefaults, categoryId: '' }).success, false)
 assert.equal(createProductSchema.safeParse({ ...createDefaults, regularPrice: 1.234 }).success, false)
-assert.equal(createProductSchema.safeParse({ ...createDefaults, imageUrl: 'ftp://example.com/image.jpg' }).success, false)
+assert.equal(createProductSchema.safeParse({ ...createDefaults, images: [{ url: 'ftp://example.com/image.jpg' }] }).success, false)
+assert.equal(createProductSchema.safeParse({ ...createDefaults, totalQuantity: 2.5 }).success, true)
+assert.equal(createProductSchema.safeParse({ ...createDefaults, totalQuantity: 0.0001 }).success, false)
 
 const product = {
   id: 'p1',

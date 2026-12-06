@@ -1,25 +1,16 @@
 import { AlertTriangle, Minus, Package, Plus, ShoppingCart, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
+import { ProductDetailsDialog } from '@/components/shared/ProductDetailsDialog'
 import { StockIndicator } from '@/components/shared/StockIndicator'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
+import { clampRequestQuantity } from '@/lib/quantity'
 import type { CreateRequestFormValues } from '@/lib/validators'
 import type { Product, ScannedProduct } from '@/types/product'
 
 export type RequestTrayProduct = ScannedProduct & Partial<Pick<Product, 'brand' | 'potSize' | 'height'>>
-
-function clampQuantity(quantity: number, maxQuantity?: number) {
-  const safeQuantity = Number.isFinite(quantity) ? Math.floor(quantity) : 1
-  const minimumQuantity = Math.max(1, safeQuantity)
-
-  if (typeof maxQuantity !== 'number' || maxQuantity < 1) {
-    return minimumQuantity
-  }
-
-  return Math.min(minimumQuantity, maxQuantity)
-}
 
 export function ProductImage({ product }: { product: Pick<Product, 'imageUrl' | 'name'> }) {
   return product.imageUrl ? (
@@ -54,7 +45,7 @@ export function ProductMeta({ product }: { product: RequestTrayProduct }) {
     .filter(Boolean)
     .slice(0, 4)
 
-  return <p className="text-xs text-text-muted">{metadata.join(' / ') || 'No product metadata'}</p>
+  return <span className="block text-xs text-text-muted">{metadata.join(' / ') || 'No product metadata'}</span>
 }
 
 interface ProductQuantityControlsProps {
@@ -71,7 +62,7 @@ export function ProductQuantityControls({ quantity, maxQuantity, onQuantityChang
   }, [quantity])
 
   const updateQuantity = (nextQuantity: number) => {
-    const clampedQuantity = clampQuantity(nextQuantity, maxQuantity)
+    const clampedQuantity = clampRequestQuantity(nextQuantity, maxQuantity)
 
     setInputValue(String(clampedQuantity))
     onQuantityChange(clampedQuantity)
@@ -84,29 +75,28 @@ export function ProductQuantityControls({ quantity, maxQuantity, onQuantityChang
         variant="ghost"
         size="icon"
         className="size-8 rounded-r-none shadow-none"
-        onClick={() => onQuantityChange(quantity - 1)}
+        onClick={() => onQuantityChange(Number((quantity - 1).toFixed(3)))}
         aria-label="Decrease quantity"
       >
         <Minus className="size-4" />
       </Button>
       <Input
         type="text"
-        inputMode="numeric"
-        pattern="[0-9]*"
+        inputMode="decimal"
+        pattern="[0-9]*([.][0-9]{0,3})?"
         value={inputValue}
         onChange={(event) => {
           const nextValue = event.target.value
 
-          if (!/^\d*$/.test(nextValue)) {
+          if (!/^\d*(\.\d{0,3})?$/.test(nextValue)) {
             return
           }
 
-          if (!nextValue) {
-            setInputValue('')
-            return
+          setInputValue(nextValue)
+          const parsed = Number(nextValue)
+          if (Number.isFinite(parsed) && parsed > 0) {
+            onQuantityChange(clampRequestQuantity(parsed, maxQuantity))
           }
-
-          updateQuantity(Number(nextValue))
         }}
         onBlur={() => {
           if (!inputValue) {
@@ -124,7 +114,7 @@ export function ProductQuantityControls({ quantity, maxQuantity, onQuantityChang
         variant="ghost"
         size="icon"
         className="size-8 rounded-l-none shadow-none"
-        onClick={() => updateQuantity(quantity + 1)}
+        onClick={() => updateQuantity(Number((quantity + 1).toFixed(3)))}
         aria-label="Increase quantity"
       >
         <Plus className="size-4" />
@@ -151,20 +141,29 @@ export function ProductCatalogRow({ product, selectedQuantity, onAdd, onQuantity
         isSelected && 'border-brand-600/30 bg-brand-50/60',
       )}
     >
-      <div className="flex min-w-0 gap-3">
-        <ProductImage product={product} />
-        <div className="min-w-0 space-y-2">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium text-text-primary">{product.name}</p>
-            <ProductMeta product={product} />
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <ProductCategoryBadge categoryName={product.category?.name ?? null} />
-            <StockIndicator availableQuantity={product.availableQuantity} totalQuantity={product.totalQuantity} />
-            <span className="text-xs tabular-nums text-text-secondary">
-              {product.totalQuantity} total / {product.reservedQuantity} reserved / {product.availableQuantity} available
-            </span>
-          </div>
+      <div className="min-w-0 space-y-2">
+        <ProductDetailsDialog
+          productId={product.id}
+          trigger={
+            <button
+              type="button"
+              className="flex min-w-0 gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
+              aria-label={`View details for ${product.name}`}
+            >
+              <ProductImage product={product} />
+              <span className="min-w-0 space-y-2">
+                <span className="block truncate text-sm font-medium text-text-primary">{product.name}</span>
+                <ProductMeta product={product} />
+              </span>
+            </button>
+          }
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <ProductCategoryBadge categoryName={product.category?.name ?? null} />
+          <StockIndicator availableQuantity={product.availableQuantity} totalQuantity={product.totalQuantity} />
+          <span className="text-xs tabular-nums text-text-secondary">
+            {product.totalQuantity} total / {product.reservedQuantity} reserved / {product.availableQuantity} available
+          </span>
         </div>
       </div>
 
@@ -208,6 +207,7 @@ export function RequestTray({
   onRemove,
 }: RequestTrayProps) {
   const totalQuantity = items.reduce((total, item) => total + item.quantity, 0)
+  const displayedTotalQuantity = Number(totalQuantity.toFixed(3))
   const rowRefs = useRef(new Map<string, HTMLElement>())
 
   useEffect(() => {
@@ -227,7 +227,7 @@ export function RequestTray({
             <h2 className="text-lg font-semibold text-text-primary">Request tray</h2>
           </div>
           <p className="mt-1 text-sm text-text-secondary">
-            {items.length} products / {totalQuantity} total units
+            {items.length} products / {displayedTotalQuantity} total units
           </p>
         </div>
       </div>
@@ -260,14 +260,31 @@ export function RequestTray({
                 )}
               >
                 <div className="flex gap-3">
-                  {product ? <ProductImage product={product} /> : null}
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-text-primary">{product?.name ?? item.productId}</p>
-                    {product ? <ProductMeta product={product} /> : null}
-                    <p className={cn('mt-1 text-xs tabular-nums', exceedsStock ? 'text-error' : 'text-text-secondary')}>
-                      Available: {availableQuantity}
-                    </p>
-                  </div>
+                  {product ? (
+                    <ProductDetailsDialog
+                      productId={product.id}
+                      trigger={
+                        <button
+                          type="button"
+                          className="flex min-w-0 flex-1 gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
+                          aria-label={`View details for ${product.name}`}
+                        >
+                          <ProductImage product={product} />
+                          <span className="min-w-0">
+                            <span className="block truncate text-sm font-medium text-text-primary">{product.name}</span>
+                            <ProductMeta product={product} />
+                          </span>
+                        </button>
+                      }
+                    />
+                  ) : (
+                    <div className="flex min-w-0 flex-1 gap-3">
+                      <div className="size-12 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-text-primary">{item.productId}</p>
+                      </div>
+                    </div>
+                  )}
                   <Button
                     type="button"
                     variant="ghost"
@@ -279,6 +296,9 @@ export function RequestTray({
                     <Trash2 className="size-4" />
                   </Button>
                 </div>
+                <p className={cn('mt-1 text-xs tabular-nums', exceedsStock ? 'text-error' : 'text-text-secondary')}>
+                  Available: {availableQuantity}
+                </p>
 
                 <div className="mt-3 flex items-center justify-between gap-3">
                   <ProductQuantityControls

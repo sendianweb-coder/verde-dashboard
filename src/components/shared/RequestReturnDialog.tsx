@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/dialog'
 import { useReturnRequest } from '@/hooks/useRequests'
 import { getErrorMessage } from '@/lib/errors'
+import { subtractQuantities } from '@/lib/quantity'
 import { cn } from '@/lib/utils'
 import type { InternalRequest } from '@/types/request'
 
@@ -37,7 +38,7 @@ export function RequestReturnDialog({ request, trigger }: RequestReturnDialogPro
   const returnableItems = request.items
     .map((item) => ({
       ...item,
-      returnableQuantity: Math.max(0, (item.fulfilledQuantity ?? 0) - item.returnedQuantity),
+      returnableQuantity: Math.max(0, subtractQuantities(item.fulfilledQuantity ?? 0, item.returnedQuantity)),
     }))
     .filter((item) => item.returnableQuantity > 0)
 
@@ -54,14 +55,14 @@ export function RequestReturnDialog({ request, trigger }: RequestReturnDialogPro
   const setQuantity = (itemId: string, value: number, maximum: number) => {
     setQuantities((current) => ({
       ...current,
-      [itemId]: Math.max(0, Math.min(Number.isFinite(value) ? Math.floor(value) : 0, maximum)),
+      [itemId]: Math.max(0, Math.min(Number.isFinite(value) ? value : 0, maximum)),
     }))
   }
 
   const selectedItems = returnableItems
     .map((item) => ({ itemId: item.id, quantity: quantities[item.id] ?? 0 }))
     .filter((item) => item.quantity > 0)
-  const totalReturnQuantity = selectedItems.reduce((total, item) => total + item.quantity, 0)
+  const totalReturnQuantity = Number(selectedItems.reduce((total, item) => total + item.quantity, 0).toFixed(3))
 
   const showError = (field: 'items' | 'note' | 'form', message: string) => {
     setErrors((current) => ({ ...current, [field]: message }))

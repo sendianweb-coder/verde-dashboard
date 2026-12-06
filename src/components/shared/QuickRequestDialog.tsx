@@ -201,7 +201,8 @@ export function QuickRequestDialog() {
                       <Input
                         id={`quick-quantity-${index}`}
                         type="number"
-                        min={1}
+                        min={0.001}
+                        step="0.001"
                         {...register(`items.${index}.quantity`, { valueAsNumber: true })}
                       />
                     </FormField>

@@ -31,6 +31,7 @@ import {
   useUploadInventoryWorkbookImage,
 } from '@/hooks/useInventoryWorkbook'
 import { getErrorMessage } from '@/lib/errors'
+import { isValidQuantity } from '@/lib/quantity'
 import { getWorkbookRefreshMode } from '@/lib/inventoryGrid/refreshPolicy'
 import { useRuntimeSettings, useUpdateSettings } from '@/hooks/useSettings'
 import { getRuntimePreferences } from '@/lib/runtimePreferences'
@@ -285,7 +286,7 @@ const normalizeWorkbookCellValue = (key: string, value: UniverCellPrimitive | un
   }
 
   if (key === 'totalQuantity') {
-    return isBlank(value) ? Number.NaN : Math.trunc(Number(value))
+    return isBlank(value) ? Number.NaN : Number(value)
   }
 
   if (key === 'published' || key === 'featured') {
@@ -393,8 +394,8 @@ const buildDraftProductBody = (
   if (typeof sku !== 'string' || !sku) return { error: 'SKU is required.' }
   if (typeof name !== 'string' || !name) return { error: 'Name is required.' }
   if (typeof price === 'number' && (!Number.isFinite(price) || price < 0)) return { error: 'Price must be a non-negative number.' }
-  if (typeof totalQuantity === 'number' && (!Number.isFinite(totalQuantity) || totalQuantity < 0)) {
-    return { error: 'Total quantity must be a non-negative whole number.' }
+  if (typeof totalQuantity === 'number' && !isValidQuantity(totalQuantity)) {
+    return { error: 'Total quantity must be a non-negative number with up to 3 decimal places.' }
   }
 
   return {
@@ -1224,6 +1225,12 @@ export function InventoryGridPage() {
 
         const clientMutationId = `inventory-workbook-${Date.now()}-${Math.random().toString(36).slice(2)}`
         const changes = [...currentDirtyRows.values()]
+        for (const row of changes) {
+          const quantity = row.fields.totalQuantity?.newValue
+          if (row.fields.totalQuantity && (typeof quantity !== 'number' || !isValidQuantity(quantity))) {
+            throw new Error(`${row.sheetName}, row ${row.displayRowNumber}: total quantity must be a non-negative number with up to 3 decimal places.`)
+          }
+        }
         const result = await saveWorkbookChangesMutation.mutateAsync({
           workbookId: workbookData.workbook.id,
           workbookGeneratedAt: workbookData.metadata.generatedAt,
@@ -1325,7 +1332,7 @@ export function InventoryGridPage() {
     }
 
     const timeout = window.setTimeout(() => {
-      void flushDeltaSave('autosave')
+      void flushDeltaSave('autosave').catch(setStagedImageUploadError)
     }, AUTOSAVE_DEBOUNCE_MS)
 
     return () => window.clearTimeout(timeout)

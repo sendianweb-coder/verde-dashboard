@@ -177,7 +177,7 @@ export function AccountsInvoiceDetailPage() {
                 {invoice.items.map((item) => (
                   <TableRow key={item.id}>
                     <TableCell>{item.description}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatDecimal(item.quantity, 2)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatDecimal(item.quantity, 4)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatDecimal(item.unitPrice)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatDecimal(item.taxRate, 2)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatDecimal(item.lineTotal)}</TableCell>

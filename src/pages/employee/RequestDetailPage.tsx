@@ -7,11 +7,14 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { PageSkeleton } from '@/components/shared/PageSkeleton'
+import { ProductDetailsDialog } from '@/components/shared/ProductDetailsDialog'
+import { RequestItemsEditor } from '@/components/shared/RequestItemsEditor'
 import { StatusBadge } from '@/components/shared/StatusBadge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useCancelRequest, useRequest, useUpdateRequest } from '@/hooks/useRequests'
 import { getErrorMessage } from '@/lib/errors'
+import { canEditRequestItems, requestItemsEditDescription, resolveRequestItemsEditOutcome } from '@/lib/requestEdit'
 import type { InternalRequestItem } from '@/types/request'
 
 const detailDateFormatter = new Intl.DateTimeFormat('en-US', {
@@ -344,27 +347,57 @@ export function EmployeeRequestDetailPage() {
             <h2 className="text-lg font-semibold text-text-primary">Requested items</h2>
             <p className="text-sm text-text-secondary">Products and quantities submitted for this request.</p>
           </div>
-          <span className="inline-flex w-fit items-center gap-1 rounded-lg border border-border bg-background px-2 py-1 text-xs font-medium tabular-nums text-text-secondary">
-            <Boxes className="size-3.5" />
-            {request.summary?.itemCount ?? request.items.length} items / {request.summary?.totalRequestedQuantity ?? request.items.reduce((total, item) => total + item.quantity, 0)} units
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex w-fit items-center gap-1 rounded-lg border border-border bg-background px-2 py-1 text-xs font-medium tabular-nums text-text-secondary">
+              <Boxes className="size-3.5" />
+              {request.summary?.itemCount ?? request.items.length} items / {request.summary?.totalRequestedQuantity ?? request.items.reduce((total, item) => total + item.quantity, 0)} units
+            </span>
+            {canEditRequestItems(request.status) ? (
+              <RequestItemsEditor
+                request={request}
+                mode="requester"
+                trigger={
+                  <Button type="button" variant="secondary" size="sm">
+                    Edit Items
+                  </Button>
+                }
+              />
+            ) : null}
+          </div>
         </div>
+
+        {request.status === 'APPROVED' || request.status === 'REJECTED' || request.status === 'CANCELED' ? (
+          <p className="mt-4 rounded-lg border border-warning bg-pending-bg px-3 py-2 text-sm text-pending-text">
+            {requestItemsEditDescription[resolveRequestItemsEditOutcome(request.status, 'requester')]}
+          </p>
+        ) : null}
 
         <div className="mt-4 divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
           {request.items.map((item) => (
             <article key={item.id} className="grid gap-3 px-3 py-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
-              <div className="flex min-w-0 gap-3">
-                <ProductMarker item={item} />
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-text-primary">{item.product.name}</p>
-                  <p className="text-xs text-text-muted">SKU {item.product.sku || 'N/A'}</p>
-                  {getItemIssueLabel(item) ? (
-                    <p className="mt-1 text-xs font-medium text-error">
-                      {getItemIssueLabel(item)}
-                      {item.issueComment ? `: ${item.issueComment}` : ''}
-                    </p>
-                  ) : null}
-                </div>
+              <div className="min-w-0">
+                <ProductDetailsDialog
+                  productId={item.product.id}
+                  trigger={
+                    <button
+                      type="button"
+                      className="flex min-w-0 gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
+                      aria-label={`View details for ${item.product.name}`}
+                    >
+                      <ProductMarker item={item} />
+                      <span className="min-w-0">
+                        <span className="block text-sm font-medium text-text-primary">{item.product.name}</span>
+                        <span className="block text-xs text-text-muted">SKU {item.product.sku || 'N/A'}</span>
+                      </span>
+                    </button>
+                  }
+                />
+                {getItemIssueLabel(item) ? (
+                  <p className="mt-1 text-xs font-medium text-error">
+                    {getItemIssueLabel(item)}
+                    {item.issueComment ? `: ${item.issueComment}` : ''}
+                  </p>
+                ) : null}
               </div>
               <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-right sm:min-w-[360px] sm:grid-cols-5">
                 <div>

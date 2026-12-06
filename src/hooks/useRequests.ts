@@ -94,6 +94,10 @@ export function useUpdateRequest() {
       void queryClient.invalidateQueries({ queryKey: requestsQueryKeys.all })
       void queryClient.invalidateQueries({ queryKey: requestsQueryKeys.detail(variables.id) })
       void queryClient.invalidateQueries({ queryKey: ADMIN_REQUEST_QUEUE_QUERY_KEY })
+      if (variables.payload.items) {
+        void queryClient.invalidateQueries({ queryKey: productsQueryKeys.all })
+        void queryClient.invalidateQueries({ queryKey: PROJECT_HUB_QUERY_KEY })
+      }
     },
   })
 }

@@ -8,6 +8,8 @@ import { DeliveryNoteDocument } from '@/components/shared/DeliveryNoteDocument'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { InvoiceDocument } from '@/components/shared/InvoiceDocument'
 import { PageSkeleton } from '@/components/shared/PageSkeleton'
+import { ProductDetailsDialog } from '@/components/shared/ProductDetailsDialog'
+import { RequestItemsEditor } from '@/components/shared/RequestItemsEditor'
 import { RequestReturnDialog } from '@/components/shared/RequestReturnDialog'
 import { StatusBadge } from '@/components/shared/StatusBadge'
 import { Button } from '@/components/ui/button'
@@ -28,6 +30,7 @@ import {
   useRequest,
 } from '@/hooks/useRequests'
 import { getErrorMessage } from '@/lib/errors'
+import { subtractQuantities } from '@/lib/quantity'
 import { cn } from '@/lib/utils'
 import type { ApprovalEvent, InternalRequestItem, RequestReturnHistoryEvent } from '@/types/request'
 import type { ApproveRequestPayload, AdjustItemsPayload } from '@/types/request'
@@ -102,11 +105,11 @@ function getItemIssueQuantity(item: InternalRequestItem) {
   const fulfilledQuantity = item.fulfilledQuantity
 
   if (fulfilledQuantity != null && approvedQuantity > fulfilledQuantity) {
-    return approvedQuantity - fulfilledQuantity
+    return subtractQuantities(approvedQuantity, fulfilledQuantity)
   }
 
   if (requestedQuantity > approvedQuantity) {
-    return requestedQuantity - approvedQuantity
+    return subtractQuantities(requestedQuantity, approvedQuantity)
   }
 
   return 0
@@ -536,7 +539,6 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
                 <th scope="col">Requested</th>
                 <th scope="col">Approved</th>
                 <th scope="col">Fulfilled</th>
-                <th scope="col">Left in Stock</th>
                 <th scope="col">Issue</th>
               </tr>
             </thead>
@@ -548,7 +550,6 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
                   <td>{item.quantity}</td>
                   <td>{item.approvedQuantity ?? '—'}</td>
                   <td>{item.fulfilledQuantity ?? '—'}</td>
-                  <td>{item.currentStock.availableQuantity}</td>
                   <td>{getItemIssueLabel(item) ?? ''}</td>
                 </tr>
               ))}
@@ -676,15 +677,47 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
                     >
                       Approve by Item
                     </button>
+                    <span className="h-3 w-px bg-border" />
+                    <RequestItemsEditor
+                      request={request}
+                      mode="staff"
+                      trigger={
+                        <button type="button" className="text-xs font-medium text-brand-700 hover:underline">
+                          Edit Products
+                        </button>
+                      }
+                    />
                   </div>
                 ) : request.status === 'APPROVED' && !itemAdjustMode ? (
-                  <button
-                    type="button"
-                    onClick={enterItemAdjustMode}
-                    className="text-xs font-medium text-brand-700 hover:underline"
-                  >
-                    Edit Approved Items
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <RequestItemsEditor
+                      request={request}
+                      mode="staff"
+                      trigger={
+                        <button type="button" className="text-xs font-medium text-brand-700 hover:underline">
+                          Edit Products
+                        </button>
+                      }
+                    />
+                    <span className="h-3 w-px bg-border" />
+                    <button
+                      type="button"
+                      onClick={enterItemAdjustMode}
+                      className="text-xs font-medium text-brand-700 hover:underline"
+                    >
+                      Edit Approved Items
+                    </button>
+                  </div>
+                ) : request.status === 'REJECTED' || request.status === 'CANCELED' ? (
+                  <RequestItemsEditor
+                    request={request}
+                    mode="staff"
+                    trigger={
+                      <button type="button" className="text-xs font-medium text-brand-700 hover:underline">
+                        Edit Products
+                      </button>
+                    }
+                  />
                 ) : null
               }
             />
@@ -701,19 +734,30 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
                 // Stock warnings are scoped to the approval decision. Once the request leaves
                 // PENDING the quantities are reserved/decided and live availability is
                 // context only — never rendered as a warning.
-                const shortageForDecision = request.status === 'PENDING' ? Math.max(0, item.quantity - currentAvailable) : 0
+                const shortageForDecision = request.status === 'PENDING' ? Math.max(0, subtractQuantities(item.quantity, currentAvailable)) : 0
                 const showStockWarning = shortageForDecision > 0
 
                 return (
                   <article key={item.id} className="p-5">
                     <div className="flex flex-col gap-4 sm:flex-row">
-                      <ProductMarker item={item} />
+                      <ProductDetailsDialog
+                        productId={item.product.id}
+                        trigger={
+                          <button
+                            type="button"
+                            className="flex min-w-0 shrink-0 gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
+                            aria-label={`View details for ${item.product.name}`}
+                          >
+                            <ProductMarker item={item} />
+                            <span className="min-w-0">
+                              <span className="block truncate text-sm font-medium text-text-primary">{item.product.name}</span>
+                              <span className="block text-xs text-text-muted">SKU {item.product.sku || 'N/A'}</span>
+                            </span>
+                          </button>
+                        }
+                      />
                       <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-medium text-text-primary">{item.product.name}</p>
-                            <p className="text-xs text-text-muted">SKU {item.product.sku || 'N/A'}</p>
-                          </div>
+                        <div className="flex justify-end">
                           <ItemStatusBadge status={itemStatus} />
                         </div>
 
@@ -728,6 +772,7 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
                               <Input
                                 type="number"
                                 min={0}
+                                step="0.001"
                                 max={item.quantity}
                                 className="mx-auto mt-0.5 h-7 w-20 px-1 text-center text-sm font-semibold tabular-nums"
                                 value={isEditingApproval ? itemApprovals[item.id].approvedQuantity : itemAdjusts[item.id].approvedQuantity}
@@ -956,7 +1001,7 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
                 !itemAdjustMode ? (
                   <>
                     <p className="text-xs text-text-secondary">
-                      Pickup fulfills the currently approved quantities exactly. Use Edit Approved Items to change quantities or reject items first.
+                      Pickup fulfills the currently approved quantities exactly. Edit Products to add or remove products (all lines stay approved), or Edit Approved Items to change approved quantities per line.
                     </p>
                     <ConfirmDialog
                       title="Confirm pickup"
@@ -965,6 +1010,15 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
                       isLoading={pickupRequestMutation.isPending}
                       onConfirm={onPickup}
                       trigger={<Button className="w-full bg-brand-600 hover:bg-brand-700">Confirm Pickup</Button>}
+                    />
+                    <RequestItemsEditor
+                      request={request}
+                      mode="staff"
+                      trigger={
+                        <Button variant="secondary" className="w-full">
+                          Edit Products
+                        </Button>
+                      }
                     />
                     <Button variant="secondary" className="w-full" onClick={enterItemAdjustMode}>
                       Edit Approved Items
@@ -1028,7 +1082,20 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
               ) : null}
 
               {request.status === 'REJECTED' || request.status === 'CANCELED' ? (
-                <p className="text-sm text-text-secondary">This request is {statusLabel.toLowerCase()} and has no further actions.</p>
+                <>
+                  <p className="text-sm text-text-secondary">
+                    This request is {statusLabel.toLowerCase()}. Editing the items reopens it as Pending for store keeper approval.
+                  </p>
+                  <RequestItemsEditor
+                    request={request}
+                    mode="staff"
+                    trigger={
+                      <Button variant="secondary" className="w-full">
+                        Edit Products
+                      </Button>
+                    }
+                  />
+                </>
               ) : null}
             </div>
           </section>

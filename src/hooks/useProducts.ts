@@ -40,11 +40,12 @@ export const productsQueryKeys = {
   syncStatus: ['products', 'sync-status', 'woocommerce'] as const,
 }
 
-export function useProducts(params?: GetProductsParams) {
+export function useProducts(params?: GetProductsParams, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: productsQueryKeys.list(params),
     queryFn: () => getAllProducts(params),
     staleTime: PRODUCTS_LIST_STALE_TIME,
+    enabled: options?.enabled ?? true,
   })
 }
 

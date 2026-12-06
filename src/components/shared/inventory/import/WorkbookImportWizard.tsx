@@ -103,8 +103,8 @@ const FIELDS: FieldDefinition[] = [
   { key: 'salePrice', label: 'Sale Price', required: false, constantAllowed: true, constantType: 'number', maxDecimals: 2 },
   { key: 'costPrice', label: 'Cost Price', required: false, constantAllowed: true, constantType: 'number', maxDecimals: 4 },
   { key: 'sellingPrice', label: 'Selling Price', required: false, constantAllowed: true, constantType: 'number', maxDecimals: 4 },
-  { key: 'totalQuantity', label: 'Total Qty', required: true, constantAllowed: true, constantType: 'integer' },
-  { key: 'lowStockAmount', label: 'Low Stock Amount', required: false, constantAllowed: true, constantType: 'integer' },
+  { key: 'totalQuantity', label: 'Total Qty', required: true, constantAllowed: true, constantType: 'number', maxDecimals: 3 },
+  { key: 'lowStockAmount', label: 'Low Stock Amount', required: false, constantAllowed: true, constantType: 'number', maxDecimals: 3 },
   { key: 'backordersAllowed', label: 'Allow Backorders', required: false, constantAllowed: true, constantType: 'boolean' },
   { key: 'published', label: 'Published', required: false, constantAllowed: true, constantType: 'boolean' },
   { key: 'featured', label: 'Featured', required: false, constantAllowed: true, constantType: 'boolean' },
@@ -257,7 +257,7 @@ const parseConstant = (
         message:
           definition.constantType === 'integer'
             ? 'Enter a non-negative whole number.'
-            : 'Enter a non-negative amount with at most 2 decimals.',
+            : `Enter a non-negative amount with at most ${decimalPlaces} decimals.`,
       }
     }
     const parsed = Number(value)

@@ -363,7 +363,7 @@ export function EditProductDialog({ open, productId, onOpenChange }: EditProduct
                   </p>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <FormField htmlFor="edit-product-low-stock" label="Low-stock threshold" hint="Leave blank to use the default threshold." error={errors.lowStockAmount?.message}>
-                      <Input id="edit-product-low-stock" type="number" min="0" step="1" aria-invalid={Boolean(errors.lowStockAmount)} aria-describedby={errors.lowStockAmount ? 'edit-product-low-stock-error' : undefined} disabled={disabled} {...register('lowStockAmount', { setValueAs: parseOptionalNumberInput })} />
+                      <Input id="edit-product-low-stock" type="number" min="0" step="0.001" aria-invalid={Boolean(errors.lowStockAmount)} aria-describedby={errors.lowStockAmount ? 'edit-product-low-stock-error' : undefined} disabled={disabled} {...register('lowStockAmount', { setValueAs: parseOptionalNumberInput })} />
                     </FormField>
                     <label className="flex min-h-9 items-center gap-2 text-sm text-text-primary">
                       <input type="checkbox" className="h-4 w-4 accent-brand-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600" disabled={disabled} {...register('backordersAllowed')} />

@@ -19,6 +19,7 @@ import { usePaginatedProducts } from '@/hooks/useProducts'
 import { useCreateProject } from '@/hooks/useProjects'
 import { useCreateRequest } from '@/hooks/useRequests'
 import { getErrorMessage } from '@/lib/errors'
+import { clampRequestQuantity, MIN_QUANTITY } from '@/lib/quantity'
 import { stockFilterLabels, type ProductStockFilter } from '@/lib/requestCatalog'
 import { createRequestSchema, type CreateRequestFormValues } from '@/lib/validators'
 import type { Product, ResolvedScanItem } from '@/types/product'
@@ -135,7 +136,7 @@ export function AdminNewRequestPage() {
     const existingItem = watchedItems.find((item) => item.productId === product.id)
 
     if (existingItem) {
-      updateQuantity(product.id, existingItem.quantity + 1)
+      updateQuantity(product.id, Number((existingItem.quantity + 1).toFixed(3)))
       return
     }
 
@@ -143,7 +144,7 @@ export function AdminNewRequestPage() {
       ...watchedItems,
       {
         productId: product.id,
-        quantity: 1,
+        quantity: Math.min(1, product.availableQuantity),
         availableQuantity: product.availableQuantity,
       },
     ])
@@ -154,7 +155,7 @@ export function AdminNewRequestPage() {
   }
 
   const updateQuantity = (productId: string, nextQuantity: number) => {
-    if (nextQuantity < 1) {
+    if (nextQuantity < MIN_QUANTITY) {
       removeProduct(productId)
       return
     }
@@ -174,7 +175,7 @@ export function AdminNewRequestPage() {
         }
 
         const availableQuantity = currentAvailableQuantity ?? item.availableQuantity
-        const quantity = typeof availableQuantity === 'number' && availableQuantity >= 1 ? Math.min(nextQuantity, availableQuantity) : nextQuantity
+        const quantity = clampRequestQuantity(nextQuantity, availableQuantity)
 
         return { ...item, quantity, availableQuantity }
       }),
@@ -220,7 +221,7 @@ export function AdminNewRequestPage() {
       .filter((product) => !currentProductIds.has(product.id))
       .map((product) => ({
         productId: product.id,
-        quantity: 1,
+        quantity: Math.min(1, product.availableQuantity),
         availableQuantity: product.availableQuantity,
       }))
 

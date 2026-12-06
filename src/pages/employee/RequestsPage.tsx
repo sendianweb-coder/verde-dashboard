@@ -1,13 +1,16 @@
 import type { ColumnDef } from '@tanstack/react-table'
+import { Pencil } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { PageHeader } from '@/components/layout/PageHeader'
 import { DataTable } from '@/components/shared/DataTable'
+import { RequestItemsEditor } from '@/components/shared/RequestItemsEditor'
 import { StatusBadge } from '@/components/shared/StatusBadge'
 import { Button } from '@/components/ui/button'
 import { useMyRequests } from '@/hooks/useRequests'
 import { getErrorMessage } from '@/lib/errors'
+import { canEditRequestItems } from '@/lib/requestEdit'
 import type { InternalRequest, RequestStatus } from '@/types/request'
 
 const requestStatusFilters: Array<{ label: string; value: 'ALL' | RequestStatus }> = [
@@ -59,6 +62,27 @@ export function EmployeeRequestsPage() {
         header: 'Submitted',
         cell: ({ row }) => <span>{new Date(row.original.createdAt).toLocaleDateString()}</span>,
       },
+      {
+        id: 'actions',
+        cell: ({ row }) => {
+          const request = row.original
+          if (!canEditRequestItems(request.status)) return null
+
+          return (
+            <div className="flex justify-end" onClick={(event) => event.stopPropagation()}>
+              <RequestItemsEditor
+                request={request}
+                mode="requester"
+                trigger={
+                  <Button type="button" variant="secondary" size="icon" className="size-8" aria-label="Edit request items">
+                    <Pencil className="size-4" />
+                  </Button>
+                }
+              />
+            </div>
+          )
+        },
+      },
     ],
     [],
   )
@@ -93,6 +117,7 @@ export function EmployeeRequestsPage() {
         data={filteredRequests}
         columns={columns}
         isLoading={requestsQuery.isLoading}
+        getRowId={(request) => request.id}
         hasError={requestsQuery.isError}
         errorTitle="Unable to load requests"
         errorDescription={getErrorMessage(requestsQuery.error, { context: 'load' })}
