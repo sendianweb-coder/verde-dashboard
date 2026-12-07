@@ -1,0 +1,90 @@
+[
+  {
+    "query": "Plan an AG Grid supplier master on our ERP procurement page with a status dropdown and quantity edits. Community only, no installs until I approve the plan.",
+    "should_trigger": true
+  },
+  {
+    "query": "Our ag-grid-react table stays empty after refreshing vehicle rows. We mutate the existing objects and then set the same array; can you find the smallest fix?",
+    "should_trigger": true
+  },
+  {
+    "query": "The AG Grid in app/(main)/(dashboard)/inventory has a use client directive but a zero-height body. Help distinguish container sizing from an SSR problem.",
+    "should_trigger": true
+  },
+  {
+    "query": "We want clipboard paste and fill-down in the ERP quotation grid. Compare a Community CRUD approach with AG Grid Enterprise before touching our existing editor.",
+    "should_trigger": true
+  },
+  {
+    "query": "Can native Excel export and text floating filters both be free in AG Grid? Please verify the current feature tiers and don't just repeat the old per-seat price.",
+    "should_trigger": true
+  },
+  {
+    "query": "Upgrade our ag-grid-community and ag-grid-react packages from 35 to 36. First identify breaking changes, and use the official ag-update skill if present.",
+    "should_trigger": true
+  },
+  {
+    "query": "Need an ERP table with 300,000 server records, remote filtering, and grouping. We're evaluating AG Grid; decide the row model and licence before building anything.",
+    "should_trigger": true
+  },
+  {
+    "query": "Our AG Grid Quartz theme doesn't follow the dashboard dark mode and someone imported ag-grid.css. Review the version-matched theming fix without redesigning the page.",
+    "should_trigger": true
+  },
+  {
+    "query": "We've enabled readOnlyEdit and undoRedoCellEditing in the AG Grid purchase-order table. Edits save but undo does nothing. Is the state ownership wrong?",
+    "should_trigger": true
+  },
+  {
+    "query": "In our Next.js ERP, an AG Grid 36.3 salary cell opens a Radix dialog with months and payments grids. Pressing Escape while editing an amount closes the whole dialog and loses the typed value; fix it without replacing the grids.",
+    "should_trigger": true
+  },
+  {
+    "query": "Show an official working demo and exact example source for an editable ERP data grid with dropdown cells. We haven't chosen a library; evaluate AG Grid's Community option first.",
+    "should_trigger": true
+  },
+  {
+    "query": "Rename the local variable gridRows to visibleRows in this helper; no logic or table-library changes.",
+    "should_trigger": false
+  },
+  {
+    "query": "The existing TanStack supplier table sorts strings incorrectly. Fix its accessor; we're explicitly keeping TanStack and do not want a grid migration.",
+    "should_trigger": false
+  },
+  {
+    "query": "Add a plain HTML table of three contact rows to the help page. No sorting, editing, data-grid package, or research needed.",
+    "should_trigger": false
+  },
+  {
+    "query": "Analyze Downloads/suppliers.xlsx and produce a CSV with duplicate supplier names removed. This is file processing, not a dashboard change.",
+    "should_trigger": false
+  },
+  {
+    "query": "In the quotation PDF layout, move the status label below the amount. Leave the application editor and all tables unchanged.",
+    "should_trigger": false
+  },
+  {
+    "query": "Make the CSS grid on the ERP overview stack its cards at narrow widths. This is the page layout, not a data grid.",
+    "should_trigger": false
+  },
+  {
+    "query": "Add copy-to-clipboard to the booking reference field using our current button. Don't add a spreadsheet or table integration.",
+    "should_trigger": false
+  },
+  {
+    "query": "Please write an Excel SUM formula for the monthly totals in this workbook. No React or admin UI is involved.",
+    "should_trigger": false
+  },
+  {
+    "query": "The shadcn Select in our employee form won't close with Escape. Debug the existing widget, not a table cell editor.",
+    "should_trigger": false
+  },
+  {
+    "query": "Our Radix Dialog closes when I press Escape while editing a plain React form field; there is no data grid on this page.",
+    "should_trigger": false
+  },
+  {
+    "query": "Document our current CSV import route's validation rules. It uses a server parser and does not interact with a browser data grid.",
+    "should_trigger": false
+  }
+]

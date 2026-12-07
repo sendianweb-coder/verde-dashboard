@@ -1,0 +1,241 @@
+import {
+  CellStyleModule,
+  ClientSideRowModelModule,
+  ColumnApiModule,
+  type ColDef,
+  type CellEditRequestEvent,
+  NumberFilterModule,
+  PinnedRowModule,
+  RenderApiModule,
+  RowApiModule,
+  ScrollApiModule,
+  type GridApi,
+  RowSelectionModule,
+  SelectEditorModule,
+  TextEditorModule,
+  TextFilterModule,
+  themeQuartz,
+  enableDevValidations,
+  type SelectionChangedEvent,
+  type GridReadyEvent,
+} from 'ag-grid-community'
+import { AgGridProvider, AgGridReact } from 'ag-grid-react'
+import { ImagePlus } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
+import { formatInventoryDateTime } from '@/lib/inventoryGrid/dateTimeCells'
+import {
+  buildInventoryColumnState,
+  getAvailableInventoryColumns,
+  getInventoryColumnLayoutFromState,
+  type InventoryColumnLayout,
+} from '@/lib/inventoryGrid/columnLayout'
+import { partitionInventoryGridRows, type InventoryGridRow } from '@/lib/inventoryGrid/gridAdapter'
+import type { InventoryWorkbookSheetMetadata } from '@/types/inventoryWorkbook'
+import type { UserRole } from '@/types/auth'
+import { cn } from '@/lib/utils'
+
+if (import.meta.env.DEV) enableDevValidations()
+
+const modules = [
+  ClientSideRowModelModule,
+  ColumnApiModule,
+  TextEditorModule,
+  PinnedRowModule,
+  RenderApiModule,
+  RowApiModule,
+  ScrollApiModule,
+  SelectEditorModule,
+  TextFilterModule,
+  NumberFilterModule,
+  RowSelectionModule,
+  CellStyleModule,
+]
+
+const theme = themeQuartz.withParams({
+  backgroundColor: '#ffffff',
+  foregroundColor: '#181d26',
+  borderColor: '#e0e2e6',
+  headerBackgroundColor: '#f8fafc',
+  headerTextColor: '#525252',
+  accentColor: '#1b61c9',
+  rowBorder: { style: 'solid', width: 1, color: '#e0e2e6' },
+  rowHeight: 44,
+  headerHeight: 40,
+  spacing: 6,
+  fontFamily: 'InterVariable, Inter, sans-serif',
+  fontSize: 13,
+})
+
+const numberFields = new Set(['price', 'salePrice', 'costPrice', 'totalQuantity'])
+const booleanFields = new Set(['published', 'featured'])
+const visibilityValues = ['visible', 'hidden', '']
+
+type Props = {
+  rows: InventoryGridRow[]
+  sheet: InventoryWorkbookSheetMetadata
+  role: UserRole | null
+  columnLayout: InventoryColumnLayout
+  onColumnLayoutChange: (layout: InventoryColumnLayout) => void
+  isBusy?: boolean
+  onCellEditRequest: (event: CellEditRequestEvent<InventoryGridRow>) => void
+  onImageClick: (row: InventoryGridRow, column: string) => void
+  onSelectionChanged?: (event: SelectionChangedEvent<InventoryGridRow>) => void
+  onGridReady?: (event: GridReadyEvent<InventoryGridRow>) => void
+  getImagePreviewUrl?: (row: InventoryGridRow) => string | undefined
+  isRowEditable?: (row: InventoryGridRow) => boolean
+  focusDraftId?: string | null
+  pinnedDraftIds?: ReadonlySet<string>
+  onDraftFocused?: () => void
+  onEditingChanged: (editing: boolean) => void
+  onDiscardDraft: (row: InventoryGridRow) => void
+}
+
+function ImageCell({ row, onClick, disabled, previewUrl }: { row: InventoryGridRow; onClick: () => void; disabled: boolean; previewUrl?: string }) {
+  const imageUrl = previewUrl || (typeof row.imageUrl === 'string' ? row.imageUrl : '')
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null)
+  const imageFailed = failedImageUrl === imageUrl
+  return (
+    <button
+      type="button"
+      className="inventory-grid-image-button"
+      aria-label={imageUrl ? `Replace image for ${String(row.name ?? row.sku ?? 'product')}` : `Add image for ${String(row.name ?? row.sku ?? 'product')}`}
+      onClick={onClick}
+      disabled={disabled}
+    >
+      {imageUrl && !imageFailed ? <img src={imageUrl} alt="" onError={() => setFailedImageUrl(imageUrl)} /> : <ImagePlus className="size-4" aria-hidden="true" />}
+    </button>
+  )
+}
+
+function ToggleCell({ row, field, onEdit, disabled }: { row: InventoryGridRow; field: 'published' | 'featured'; onEdit: (value: boolean) => void; disabled: boolean }) {
+  const checked = row[field] === true
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={`${field === 'published' ? 'Published' : 'Featured'} for ${String(row.name ?? row.sku ?? 'product')}`}
+      className={cn('inventory-grid-toggle', checked && 'is-checked')}
+      onClick={() => onEdit(!checked)}
+      disabled={disabled}
+    >
+      <span aria-hidden="true" />
+    </button>
+  )
+}
+
+export function InventoryDataGrid({ rows, sheet, role, columnLayout, onColumnLayoutChange, isBusy = false, onCellEditRequest, onImageClick, onSelectionChanged, onGridReady, getImagePreviewUrl, isRowEditable = () => true, focusDraftId, pinnedDraftIds, onDraftFocused, onEditingChanged, onDiscardDraft }: Props) {
+  const apiRef = useRef<GridApi<InventoryGridRow> | null>(null)
+  const [gridReadyVersion, setGridReadyVersion] = useState(0)
+  const { pinnedTopRows, bodyRows } = useMemo(() => partitionInventoryGridRows(rows, pinnedDraftIds), [pinnedDraftIds, rows])
+  const availableColumns = useMemo(() => getAvailableInventoryColumns(sheet.columns, role), [role, sheet.columns])
+  const hasDraftRows = rows.some((row) => row.kind === 'draft')
+  const hasRowErrors = rows.some((row) => Boolean(row.error))
+  const systemColumnIds = useMemo(() => [hasRowErrors ? 'error' : null, hasDraftRows ? 'draftActions' : null].filter((columnId): columnId is string => Boolean(columnId)), [hasDraftRows, hasRowErrors])
+  const availableColumnIds = useMemo(() => availableColumns.map((column) => column.key).join('|'), [availableColumns])
+  const applyColumnLayout = useCallback(() => {
+    const api = apiRef.current
+    if (!api) return
+    api.applyColumnState({ state: buildInventoryColumnState(columnLayout, availableColumns, role, systemColumnIds), applyOrder: true })
+  }, [availableColumns, columnLayout, role, systemColumnIds])
+
+  useEffect(() => { applyColumnLayout() }, [applyColumnLayout, availableColumnIds, gridReadyVersion])
+  useEffect(() => { apiRef.current?.setGridAriaProperty('label', `${sheet.categoryName} inventory records`) }, [sheet.categoryName])
+  useEffect(() => {
+    if (!focusDraftId || !apiRef.current) return
+    const frame = window.requestAnimationFrame(() => {
+      const api = apiRef.current
+      const node = api?.getRowNode(focusDraftId) ?? Array.from({ length: api?.getPinnedTopRowCount() ?? 0 }, (_, index) => api?.getPinnedTopRow(index)).find((candidate) => candidate?.data?.id === focusDraftId)
+      const firstEditableColumn = availableColumns.find((column) => !column.readOnly && column.key !== 'updatedAt')
+      if (!api || !node || node.rowIndex == null || !firstEditableColumn) return
+      if (node.rowPinned === 'top') api.startEditingCell({ rowIndex: node.rowIndex, rowPinned: 'top', colKey: firstEditableColumn.key })
+      else {
+        api.ensureNodeVisible(node, 'bottom')
+        api.startEditingCell({ rowIndex: node.rowIndex, colKey: firstEditableColumn.key })
+      }
+      onDraftFocused?.()
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [availableColumns, focusDraftId, onDraftFocused, rows])
+  const columnDefs = useMemo<ColDef<InventoryGridRow>[]>(() => {
+    const columns: ColDef<InventoryGridRow>[] = availableColumns.map((column) => {
+    const base: ColDef<InventoryGridRow> = {
+      colId: column.key,
+      field: column.key,
+      headerName: column.title,
+      width: Math.max(100, column.width || 120),
+      minWidth: column.key === 'name' ? 180 : 100,
+      editable: (params) => !column.readOnly && Boolean(params.data && isRowEditable(params.data)),
+      sortable: true,
+      filter: numberFields.has(column.key) ? 'agNumberColumnFilter' : 'agTextColumnFilter',
+      cellClass: numberFields.has(column.key) ? 'ag-right-aligned-cell inventory-grid-number' : undefined,
+      cellClassRules: {
+        'inventory-grid-dirty': (params) => Boolean(params.data?.error),
+      },
+    }
+    if (column.key === 'updatedAt') {
+      return { ...base, editable: false, filter: false, valueFormatter: ({ value }) => formatInventoryDateTime(value) }
+    }
+    if (column.key === 'imageUrl') {
+      return { ...base, editable: false, width: 92, minWidth: 92, cellRenderer: (params: { data: InventoryGridRow }) => params.data ? <ImageCell row={params.data} previewUrl={getImagePreviewUrl?.(params.data)} disabled={isBusy || column.readOnly || !isRowEditable(params.data)} onClick={() => onImageClick(params.data, column.key)} /> : null }
+    }
+    if (booleanFields.has(column.key)) {
+      return { ...base, editable: false, width: 112, minWidth: 112, cellRenderer: (params: { data: InventoryGridRow }) => params.data ? <ToggleCell row={params.data} disabled={isBusy || column.readOnly || !isRowEditable(params.data)} field={column.key as 'published' | 'featured'} onEdit={(value) => onCellEditRequest({ data: params.data, colDef: base, newValue: value, oldValue: params.data[column.key] } as CellEditRequestEvent<InventoryGridRow>)} /> : null }
+    }
+    if (column.key === 'catalogVisibility') return { ...base, cellEditor: 'agSelectCellEditor', cellEditorParams: { values: visibilityValues } }
+    if (numberFields.has(column.key)) return { ...base, cellEditor: 'agTextCellEditor', filter: 'agNumberColumnFilter', cellDataType: false }
+    return { ...base, cellEditor: 'agTextCellEditor', cellDataType: 'text' }
+    })
+    if (hasDraftRows) columns.unshift({
+      colId: 'draftActions', headerName: 'Draft', width: 180, minWidth: 180, editable: false, sortable: false, filter: false,
+      cellRenderer: ({ data }: { data?: InventoryGridRow }) => data?.kind === 'draft'
+        ? isBusy || isRowEditable(data) ? <span className="inline-flex items-center gap-2"><span>New product</span><button type="button" className="text-sm text-red-700 underline underline-offset-2" disabled={isBusy} onClick={() => onDiscardDraft(data)}>Discard</button></span> : <span>Created</span>
+        : null,
+    })
+    if (hasRowErrors) columns.unshift({
+      field: 'error', headerName: 'Needs attention', width: 280, minWidth: 180, editable: false, sortable: false, filter: false,
+      cellRenderer: ({ value }: { value?: string }) => value ? <span role="alert" className="text-sm text-red-700" title={value}>{value}</span> : null,
+    })
+    return columns
+  }, [availableColumns, getImagePreviewUrl, hasDraftRows, hasRowErrors, isBusy, isRowEditable, onCellEditRequest, onDiscardDraft, onImageClick])
+
+  return (
+    <AgGridProvider modules={modules}>
+      <div className="inventory-grid-table" aria-label={`${sheet.categoryName} inventory records`} aria-busy={isBusy}>
+        <AgGridReact<InventoryGridRow>
+          theme={theme}
+          rowData={bodyRows}
+          pinnedTopRowData={pinnedTopRows}
+          columnDefs={columnDefs}
+          maintainColumnOrder
+          defaultColDef={{ resizable: true, sortable: true, suppressHeaderMenuButton: true }}
+          getRowId={({ data }) => data.id}
+          readOnlyEdit
+          singleClickEdit
+          stopEditingWhenCellsLoseFocus
+          rowSelection={{ mode: 'singleRow', enableClickSelection: true, isRowSelectable: ({ data }) => data?.kind === 'persisted' }}
+          onCellEditRequest={onCellEditRequest}
+          onSelectionChanged={onSelectionChanged}
+          onGridReady={(event) => {
+            apiRef.current = event.api
+            event.api.setGridAriaProperty('label', `${sheet.categoryName} inventory records`)
+            setGridReadyVersion((current) => current + 1)
+            onGridReady?.(event)
+          }}
+          onColumnMoved={(event) => {
+            if (!event.finished || !['uiColumnMoved', 'uiColumnDragged'].includes(event.source)) return
+            onColumnLayoutChange(getInventoryColumnLayoutFromState(event.api.getColumnState(), sheet.columns, role))
+          }}
+          onColumnVisible={(event) => {
+            if (!['uiColumnDragged', 'columnMenu'].includes(event.source)) return
+            onColumnLayoutChange(getInventoryColumnLayoutFromState(event.api.getColumnState(), sheet.columns, role))
+          }}
+          onCellEditingStarted={() => onEditingChanged(true)}
+          onCellEditingStopped={() => onEditingChanged(false)}
+          overlayNoRowsTemplate="No products in this category. Use Add product to create a draft."
+        />
+      </div>
+    </AgGridProvider>
+  )
+}

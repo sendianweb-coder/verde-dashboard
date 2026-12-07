@@ -64,6 +64,8 @@ export interface InventoryWorkbookColumnMetadata {
   readOnly: boolean
   required?: boolean
   productField?: string
+  alwaysVisible?: boolean
+  minimumRole?: import('@/types/auth').UserRole
   columnIndex: number
 }
 
