@@ -64,7 +64,6 @@
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
-    min-height: 287mm;
     margin: 0 !important;
     padding: 7mm 7mm 44mm;
     width: 100%;
