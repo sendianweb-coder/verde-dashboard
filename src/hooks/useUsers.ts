@@ -5,6 +5,7 @@ import {
   deactivateUser,
   deleteUser,
   getAssignableUserOptions,
+  getUserActivity,
   getUserById,
   getUsers,
   type GetAssignableUserOptionsParams,
@@ -12,6 +13,7 @@ import {
   updateUser,
 } from '@/api/users.api'
 import type { CreateUserPayload, UpdateUserPayload } from '@/types/user'
+import type { GetUserActivityParams } from '@/types/userActivity'
 
 const USERS_LIST_STALE_TIME = 60_000
 const USERS_DETAIL_STALE_TIME = 30_000
@@ -21,6 +23,7 @@ export const usersQueryKeys = {
   list: (params?: GetUsersParams) => ['users', 'list', params] as const,
   assignableProjectUsers: (params?: GetAssignableUserOptionsParams) => ['users', 'assignable-project-users', params] as const,
   detail: (id: string) => ['users', 'detail', id] as const,
+  activity: (id: string, params?: GetUserActivityParams) => ['users', 'activity', id, params] as const,
 }
 
 export function useUsers(params?: GetUsersParams) {
@@ -44,6 +47,17 @@ export function useUser(id: string) {
   return useQuery({
     queryKey: usersQueryKeys.detail(id),
     queryFn: () => getUserById(id),
+    enabled: Boolean(id),
+    staleTime: USERS_DETAIL_STALE_TIME,
+  })
+}
+
+export function useUserActivity(id: string, params?: GetUserActivityParams) {
+  return useQuery({
+    queryKey: usersQueryKeys.activity(id, params),
+    queryFn: () => getUserActivity(id, params),
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[2] === id ? previousData : undefined,
     enabled: Boolean(id),
     staleTime: USERS_DETAIL_STALE_TIME,
   })

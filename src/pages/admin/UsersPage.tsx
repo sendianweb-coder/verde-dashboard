@@ -3,7 +3,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Calendar, CircleDot, Eye, EyeOff, Filter, KeyRound, MoreHorizontal, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -272,6 +272,13 @@ export function AdminUsersPage() {
         id: 'actions',
         enableSorting: false,
         cell: ({ row }) => (
+          <div className="flex items-center justify-end gap-1">
+            <Button variant="ghost" size="sm" className="h-8 gap-1.5" asChild>
+              <Link to={`/admin/users/${row.original.id}`} aria-label={`View activity for ${row.original.name}`}>
+                <Eye className="size-4" aria-hidden />
+                View activity
+              </Link>
+            </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button type="button" variant="ghost" size="icon" className="size-8" aria-label="Open user actions">
@@ -299,6 +306,7 @@ export function AdminUsersPage() {
               ) : null}
             </DropdownMenuContent>
           </DropdownMenu>
+          </div>
         ),
       },
     ],

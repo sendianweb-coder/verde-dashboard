@@ -1,6 +1,7 @@
 import { apiClient } from '@/api/client'
 import type { ApiSuccessResponse, OffsetPaginatedResponse } from '@/types/common'
 import type { AssignableUserOption, CreateUserPayload, UpdateUserPayload, User, UserActivityProfile } from '@/types/user'
+import type { GetUserActivityParams, UserActivityResult } from '@/types/userActivity'
 
 export interface GetUsersParams {
   role?: User['role']
@@ -32,6 +33,11 @@ export async function getUserById(id: string, params?: { page?: number; limit?: 
   const { data } = await apiClient.get<ApiSuccessResponse<UserActivityProfile>>(`/users/${id}`, {
     params,
   })
+  return data.data
+}
+
+export async function getUserActivity(id: string, params?: GetUserActivityParams): Promise<UserActivityResult> {
+  const { data } = await apiClient.get<ApiSuccessResponse<UserActivityResult>>(`/users/${id}/activity`, { params })
   return data.data
 }
 

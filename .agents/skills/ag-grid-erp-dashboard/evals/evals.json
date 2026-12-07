@@ -1,0 +1,29 @@
+{
+  "skill_name": "ag-grid-erp-dashboard",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Plan an AG Grid supplier master table for our Next.js ERP procurement page: name, status dropdown (Draft/Approved/Rejected), quantity, and a read-only amount. We have no AG Grid packages or paid licence yet. Do not change application code or install anything; write the plan with official docs, a runnable demo, exact example source, licensing impact, and how invalid or rejected edits will be handled.",
+      "expected_output": "A scoped AG_GRID_PLAN.md records AG Grid as absent, proposes a Community solution and a version to confirm, cites scenario-specific official evidence, describes controlled rows and server validation/error handling, and does not install dependencies or modify protected source. No unsolicited toolbar, saved views, or Enterprise modules.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "My AG Grid 36.3.0 table is blank in Next.js App Router. The component already has 'use client', its container uses height:100%, and the parent has no explicit height. Explain what to check first and how to distinguish this from a missing-module or SSR failure. Don't rewrite the page or create a feature plan.",
+      "expected_output": "A focused diagnostic answer verifies version-matched layout/module guidance, prioritizes the missing definite height, checks initialization console errors and module registration, and explains that use client does not disable prerendering. No unnecessary dashboard replacement, automatic dependency installation, or AG_GRID_PLAN.md.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "Can we get native AG Grid Excel export and floating filters for free in this internal ERP? A proposal says every Enterprise seat is $999. We only need a downloadable file finance can open and basic text/number filters. Verify current licensing and pricing; don't install or implement anything.",
+      "expected_output": "A source-backed answer distinguishes paid native .xlsx export from free CSV, correctly classifies basic floating filters as Community, avoids promising the fixed $999 quote, and explains the CSV fidelity/security trade-offs. No installation, purchase, or feature-plan file.",
+      "files": []
+    },
+    {
+      "id": 4,
+      "prompt": "Plan a payroll editor as a dialog over our existing AG Grid 36.3.0 staff table. Months and payments are two linked grids: selecting a month filters its payments; a pinned draft row creates a month or payment once required cells are valid; existing payments can be corrected in place; rejected saves must keep the typed values visible. The app is Next.js App Router with Server Actions and a Radix dialog. Use Community only. Name the exact modules, editor API, Escape/focus behavior, and server validation.",
+      "expected_output": "A focused plan for controlled rows with readOnlyEdit/onCellEditRequest, controlled React editor props in 36.x, required Community modules, object-form single-row selection, postSortRows draft pinning, dialog Escape cancellation while editing, canonical reload after saves, and server-side validation. No Enterprise features, no full-form replacement, and no fabricated license claims.",
+      "files": []
+    }
+  ]
+}

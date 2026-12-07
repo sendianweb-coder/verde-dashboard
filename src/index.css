@@ -20,7 +20,7 @@
 @media print {
   @page {
     size: A4;
-    margin: 5mm 5mm 5mm;
+    margin: 5mm;
   }
 
   html,
@@ -56,191 +56,295 @@
     visibility: visible;
   }
 
+  :is(body.printing-request #request-print-content, body.printing-delivery-note #delivery-note-print-content, body.printing-invoice #invoice-print-content) * {
+    box-shadow: none !important;
+  }
+
   body.printing-request #request-print-content {
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
-    min-height: 248mm;
     margin: 0 !important;
-    position: static;
+    padding: 7mm 7mm 44mm;
     width: 100%;
-    color: #111111;
+    color: #26332e;
     background: #ffffff;
     font-family: "Inter", "Segoe UI", Arial, sans-serif;
     font-size: 9.5pt;
     line-height: 1.35;
   }
 
-  :is(body.printing-request #request-print-content, body.printing-delivery-note #delivery-note-print-content, body.printing-invoice #invoice-print-content) * {
-    box-shadow: none !important;
-  }
-
   .request-print-header {
-    border: 0;
-    border-bottom: 2px solid #345c4c;
-    padding: 0 0 5mm;
-    text-align: left;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12mm;
+    border-bottom: 2px solid #006b43;
+    padding-bottom: 3mm;
   }
 
   .request-print-header h1 {
-    margin: 0;
-    color: #345c4c;
-    font-size: 24pt;
+    margin: 0 0 1mm;
+    color: #164a36;
+    font-size: 21pt;
     font-weight: 700;
-    letter-spacing: 0.04em;
-    line-height: 1;
-    text-transform: uppercase;
+    letter-spacing: -0.6px;
+    line-height: 1.1;
   }
 
   .request-print-header p {
-    margin: 2.5mm 0 0;
-    color: #444444;
+    margin: 0;
+    color: #4e5b55;
     font-size: 9pt;
-    font-weight: 600;
   }
 
-  .request-print-section {
-    break-inside: avoid;
-    border-top: 1.5px solid #345c4c;
-    margin-top: 1mm;
-    padding-top: 1mm;
-  }
-
-  .request-print-section h2 {
-    margin: 0 0 2.5mm;
-    color: #111111;
-    font-size: 10pt;
-    font-weight: 700;
-    letter-spacing: 0;
-    text-transform: none;
+  .request-print-logo {
+    display: block;
+    height: 20mm;
+    max-width: 25mm;
+    object-fit: contain;
+    object-position: right center;
   }
 
   .request-print-summary {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4mm 8mm;
-    border-top: 0;
-    margin-top: 6mm;
-    padding-top: 0;
+    grid-template-columns: 19% 26% 18% 18% 19%;
+    margin: 4mm 0 0;
+    padding: 3mm 0;
+    border-bottom: 1px solid #d3ded7;
+    background: #f7f9f7;
   }
 
   .request-print-summary div {
-    display: block;
+    min-width: 0;
+    padding: 0 3mm;
   }
 
-  .request-print-summary span,
-  .request-print-signatures span,
-  .request-print-muted {
-    color: #555555;
+  .request-print-summary div + div {
+    border-left: 1px solid #d3ded7;
   }
 
-  .request-print-summary strong {
-    display: block;
-    margin-top: 1mm;
-    color: #111111;
+  .request-print-summary dt {
+    margin: 0 0 1mm;
+    color: #4e5b55;
+    font-size: 8pt;
+  }
+
+  .request-print-summary dd {
+    margin: 0;
     font-size: 9.5pt;
     font-weight: 600;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
 
-  .request-print-notes {
-    min-height: 10mm;
-    margin: 0;
-    border: 0;
-    padding: 0;
-    white-space: pre-wrap;
+  .request-print-status {
+    display: inline-block;
+    padding: 0.5mm 1.5mm;
+    border: 1px solid #c2d8c8;
+    border-radius: 1mm;
+    color: #164a36;
+    background: #e2efe5;
+    font-size: 8.5pt;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .request-print-section {
+    break-inside: avoid;
+    margin-top: 4mm;
+  }
+
+  .request-print-section h2 {
+    margin: 0 0 2mm;
+    color: #164a36;
+    font-size: 11pt;
+    font-weight: 700;
+    line-height: 1.2;
   }
 
   body.printing-request .request-print-document table {
     width: 100%;
     border-collapse: collapse;
-    margin-top: 1mm;
+    table-layout: fixed;
+    font-size: 9.5pt;
   }
 
   body.printing-request .request-print-document th,
   body.printing-request .request-print-document td {
-    border: 0;
-    border-bottom: 1px solid #cfcfcf;
-    padding: 1.8mm 0;
+    padding: 2mm 2.2mm;
+    border-bottom: 1px solid #d3ded7;
     text-align: left;
-    vertical-align: top;
+    vertical-align: middle;
+    overflow-wrap: break-word;
   }
 
   body.printing-request .request-print-document th {
-    border-bottom: 1.5px solid #345c4c;
-    background: transparent !important;
-    color: #111111;
+    border-top: 1px solid #b8cbbf;
+    border-bottom-color: #b8cbbf;
+    color: #164a36;
+    background: #eef4f0 !important;
+    font-size: 8.7pt;
     font-weight: 700;
+  }
+
+  body.printing-request .request-print-document tbody tr:nth-child(even) {
+    background: #fafbfa;
   }
 
   body.printing-request .request-print-document th:first-child,
   body.printing-request .request-print-document td:first-child {
-    width: 10mm;
-    text-align: center;
+    width: 7%;
+  }
+
+  body.printing-request .request-print-document th:nth-child(2),
+  body.printing-request .request-print-document td:nth-child(2) {
+    width: 39%;
   }
 
   body.printing-request .request-print-document th:last-child,
   body.printing-request .request-print-document td:last-child {
-    width: 28mm;
-    text-align: center;
+    width: 19%;
+  }
+
+  .request-print-index {
+    color: #4e5b55;
+    text-align: center !important;
+  }
+
+  .request-print-number {
+    text-align: right !important;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .request-print-item-name,
+  .request-print-sku {
+    display: block;
+  }
+
+  .request-print-item-name {
+    font-weight: 500;
+    line-height: 1.25;
+  }
+
+  .request-print-sku,
+  .request-print-muted {
+    color: #4e5b55;
+    font-size: 8pt;
+    line-height: 1.2;
+  }
+
+  .request-print-sku {
+    margin-top: 0.5mm;
+    overflow-wrap: anywhere;
   }
 
   .request-print-grid-section {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 8mm;
+    gap: 5mm;
+    align-items: start;
+  }
+
+  .request-print-notes {
+    min-height: 9mm;
+    margin: 0;
+    padding: 2mm 2.5mm;
+    border-left: 2px solid #9cb9a6;
+    background: #f7f9f7;
+    white-space: pre-wrap;
   }
 
   .request-print-timeline {
-    display: grid;
-    gap: 2.5mm;
+    margin: 0;
+    padding: 0 0 0 1.5mm;
+    list-style: none;
   }
 
   .request-print-timeline-event {
-    border-left: 1.5px solid #345c4c;
-    padding-left: 3mm;
+    position: relative;
+    margin: 0;
+    padding: 0 0 2.5mm 3.5mm;
+    border-left: 1px solid #a8c4b2;
+    break-inside: avoid;
+  }
+
+  .request-print-timeline-event:last-child {
+    padding-bottom: 0;
+    border-left-color: transparent;
+  }
+
+  .request-print-timeline-event::before {
+    position: absolute;
+    top: 1.1mm;
+    left: -1.2mm;
+    width: 1.8mm;
+    height: 1.8mm;
+    border: 1px solid #006b43;
+    border-radius: 50%;
+    background: #ffffff;
+    content: "";
+  }
+
+  .request-print-timeline-event:last-child::before {
+    background: #006b43;
+  }
+
+  .request-print-timeline-event time {
+    display: block;
+    margin-bottom: 0.2mm;
+    color: #4e5b55;
+    font-size: 8.4pt;
   }
 
   .request-print-timeline-event p {
     margin: 0;
   }
 
-  .request-print-timeline-event span {
-    display: block;
-    margin-top: 0.5mm;
+  .request-print-timeline-event strong {
+    color: #164a36;
+    font-size: 9pt;
+    font-weight: 700;
   }
 
-  .request-print-signatures {
+  .request-print-handover {
     display: grid;
-    grid-template-columns: 1fr 34mm;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 5mm;
+    position: fixed;
+    right: 12mm;
+    bottom: 12mm;
+    left: 12mm;
     break-inside: avoid;
-    column-gap: 12mm;
-    row-gap: 4mm;
-    border-top: 1.5px solid #345c4c;
-    margin-top: auto;
-    padding-top: 4mm;
+    padding-top: 3mm;
+    border-top: 1.5px solid #006b43;
   }
 
-  .request-print-signatures div {
-    display: flex;
-    flex-direction: column;
-    gap: 4mm;
+  .request-print-handover-field {
+    margin-bottom: 2mm;
   }
 
-  .request-print-signatures strong {
-    display: block;
-    border-bottom: 1px solid #111111;
-    min-height: 1px;
+  .request-print-handover-field:last-child {
+    margin-bottom: 0;
   }
 
-  .request-print-footer {
+  .request-print-handover-label {
     display: flex;
     justify-content: space-between;
-    border-top: 1px solid #cfcfcf;
-    break-inside: avoid;
-    margin-top: 4mm;
-    padding-top: 2mm;
-    color: #666666;
-    font-size: 8pt;
+    gap: 1.5mm;
+    color: #26332e;
+    font-size: 8.5pt;
+    line-height: 1.25;
+  }
+
+  .request-print-handover-label [lang="ar"] {
+    font-family: "Noto Sans Arabic", Arial, sans-serif;
+    font-size: 8.3pt;
+    font-weight: 400;
+    white-space: nowrap;
+  }
+
+  .request-print-write-line {
+    height: 4.5mm;
+    border-bottom: 1px dotted #62716a;
   }
 }
