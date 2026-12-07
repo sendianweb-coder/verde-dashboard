@@ -11,7 +11,7 @@ import { useUpdateUser, useUser } from '@/hooks/useUsers'
 import { getErrorMessage } from '@/lib/errors'
 import type { UserRole } from '@/types/auth'
 
-const roleOptions: UserRole[] = ['ADMIN', 'STORE_KEEPER', 'EMPLOYEE']
+const roleOptions: UserRole[] = ['ADMIN', 'STORE_KEEPER', 'EMPLOYEE', 'ACCOUNTANT']
 
 export function AdminUserDetailPage() {
   const navigate = useNavigate()
@@ -19,9 +19,10 @@ export function AdminUserDetailPage() {
   const userQuery = useUser(id)
   const updateUserMutation = useUpdateUser()
 
-  const [name, setName] = useState('')
-  const [role, setRole] = useState<UserRole>('EMPLOYEE')
-  const [isActive, setIsActive] = useState(true)
+  const [name, setName] = useState<string | null>(null)
+  const [email, setEmail] = useState<string | null>(null)
+  const [role, setRole] = useState<UserRole | null>(null)
+  const [isActive, setIsActive] = useState<boolean | null>(null)
 
   if (userQuery.isLoading) {
     return <PageSkeleton />
@@ -36,8 +37,10 @@ export function AdminUserDetailPage() {
     return <EmptyState title="User not found" description="The selected user could not be loaded." />
   }
 
-  const initializedName = name || userProfile.name
-  const initializedRole = role || userProfile.role
+  const initializedName = name ?? userProfile.name
+  const initializedEmail = email ?? userProfile.email
+  const initializedRole = role ?? userProfile.role
+  const initializedIsActive = isActive ?? userProfile.isActive
 
   const handleSave = async () => {
     try {
@@ -45,8 +48,9 @@ export function AdminUserDetailPage() {
         id: userProfile.id,
         payload: {
           name: initializedName,
+          email: initializedEmail,
           role: initializedRole,
-          isActive,
+          isActive: initializedIsActive,
         },
       })
       toast.success('User updated')
@@ -78,6 +82,19 @@ export function AdminUserDetailPage() {
           </div>
 
           <div>
+            <label className="mb-1.5 block text-sm font-medium text-text-primary" htmlFor="user-email">
+              Email address
+            </label>
+            <Input
+              id="user-email"
+              type="email"
+              autoComplete="email"
+              value={initializedEmail}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </div>
+
+          <div>
             <label className="mb-1.5 block text-sm font-medium text-text-primary" htmlFor="user-role">
               Role
             </label>
@@ -100,7 +117,7 @@ export function AdminUserDetailPage() {
           <input
             id="user-active"
             type="checkbox"
-            checked={isActive}
+            checked={initializedIsActive}
             onChange={(event) => setIsActive(event.target.checked)}
           />
           <label htmlFor="user-active" className="text-sm text-text-primary">
