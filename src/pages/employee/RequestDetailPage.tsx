@@ -9,6 +9,7 @@ import { EmptyState } from '@/components/shared/EmptyState'
 import { PageSkeleton } from '@/components/shared/PageSkeleton'
 import { ProductDetailsDialog } from '@/components/shared/ProductDetailsDialog'
 import { RequestItemsEditor } from '@/components/shared/RequestItemsEditor'
+import { RequestPrintDocument } from '@/components/shared/RequestPrintDocument'
 import { StatusBadge } from '@/components/shared/StatusBadge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -95,7 +96,6 @@ export function EmployeeRequestDetailPage() {
 
   const requestHistory = request.history ?? []
   const submittedAt = formatRequestDateTime(request.createdAt)
-  const statusLabel = request.status.replace(/_/g, ' ')
   const projectDetails = [request.project.client, request.project.location, request.project.projectType].filter(Boolean).join(' / ')
 
   const handleCancelRequest = async () => {
@@ -154,124 +154,7 @@ export function EmployeeRequestDetailPage() {
         />
       </div>
 
-      <article id="request-print-content" className="request-print-document" aria-label="Printable request details">
-        <header className="request-print-header">
-          <h1>Request Details</h1>
-          <p>Verde Group Internal Material Request</p>
-        </header>
-
-        <section className="request-print-section request-print-summary" aria-label="Request summary">
-          <div>
-            <span>Request No.</span>
-            <strong>{request.id}</strong>
-          </div>
-          <div>
-            <span>Date</span>
-            <strong>{submittedAt}</strong>
-          </div>
-          <div>
-            <span>Status</span>
-            <strong>{statusLabel}</strong>
-          </div>
-          <div>
-            <span>Project</span>
-            <strong>{request.project.name}</strong>
-          </div>
-          <div>
-            <span>Requester</span>
-            <strong>{request.requester.name}</strong>
-          </div>
-        </section>
-
-        <section className="request-print-section" aria-label="Requested items">
-          <h2>Requested Items</h2>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">#</th>
-                <th scope="col">Items</th>
-                <th scope="col">Requested</th>
-                <th scope="col">Approved</th>
-                <th scope="col">Fulfilled</th>
-                <th scope="col">Returned</th>
-                <th scope="col">Left in Stock</th>
-              </tr>
-            </thead>
-            <tbody>
-              {request.items.map((item, index) => (
-                <tr key={item.id}>
-                  <td>{index + 1}</td>
-                  <td>
-                    <div>{item.product.name}</div>
-                    {getItemIssueLabel(item) ? (
-                      <div className="request-print-muted">
-                        {getItemIssueLabel(item)}
-                        {item.issueComment ? `: ${item.issueComment}` : ''}
-                      </div>
-                    ) : null}
-                  </td>
-                  <td>{item.quantity}</td>
-                  <td>{formatItemQuantity(item.approvedQuantity)}</td>
-                  <td>{formatItemQuantity(item.fulfilledQuantity)}</td>
-                  <td>{formatItemQuantity(item.returnedQuantity)}</td>
-                  <td>{item.currentStock.availableQuantity}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-
-        <section className="request-print-section request-print-grid-section" aria-label="Request notes and approval timeline">
-          <div>
-            <h2>Notes</h2>
-            <p className="request-print-notes">{request.notes?.trim() || 'No notes provided.'}</p>
-          </div>
-
-          <div>
-            <h2>Approval Timeline</h2>
-            {requestHistory.length === 0 ? (
-              <p className="request-print-muted">No approval events yet.</p>
-            ) : (
-              <div className="request-print-timeline">
-                {requestHistory.map((event, index) => (
-                  <div key={event.id ?? `${event.createdAt}-${event.action}-${index}`} className="request-print-timeline-event">
-                    <p>
-                      <strong>{formatRequestDateTime(event.createdAt)}</strong>
-                      <span>{event.action.replace(/_/g, ' ')}</span>
-                      <span>by {event.actor?.name ?? 'System'}</span>
-                    </p>
-                    {event.comment ? <p className="request-print-muted">{event.comment}</p> : null}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-
-        <section className="request-print-signatures" aria-label="Signatures">
-          <div>
-            <span>Requester Signature</span>
-            <strong />
-          </div>
-          <div>
-            <span>Date</span>
-            <strong />
-          </div>
-          <div>
-            <span>Approved By</span>
-            <strong />
-          </div>
-          <div>
-            <span>Date</span>
-            <strong />
-          </div>
-        </section>
-
-        <footer className="request-print-footer">
-          <span>Generated from Verde Support</span>
-          <span>Verde Group - Qatar</span>
-        </footer>
-      </article>
+      <RequestPrintDocument request={request} />
 
       <section className="request-screen-content rounded-xl border border-border bg-surface-raised p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
