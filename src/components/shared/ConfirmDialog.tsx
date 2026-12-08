@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 
@@ -18,6 +18,7 @@ interface ConfirmDialogProps {
   trigger?: ReactNode
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  onCloseAutoFocus?: ComponentProps<typeof DialogContent>['onCloseAutoFocus']
   title: string
   description: ReactNode
   confirmLabel?: string
@@ -36,6 +37,7 @@ export function ConfirmDialog({
   trigger,
   open,
   onOpenChange,
+  onCloseAutoFocus,
   title,
   description,
   confirmLabel = 'Confirm',
@@ -53,7 +55,7 @@ export function ConfirmDialog({
   return (
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
       {trigger ? <DialogTrigger asChild>{trigger}</DialogTrigger> : null}
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {variant === 'warning' ? <AlertTriangle className="h-4 w-4 text-warning" aria-hidden="true" /> : null}

@@ -3,6 +3,11 @@ import type { ApiSuccessResponse } from '@/types/common'
 import type {
   ArchiveInventoryWorkbookRowPayload,
   CreateInventoryGridProductPayload,
+  GalleryImageUploadResponse,
+  GalleryLinkPayload,
+  GalleryMutationRequest,
+  GalleryMutationResponse,
+  GalleryUploadPayload,
   InventoryGridProductResult,
   InventoryWorkbookChangesResponse,
   InventoryWorkbookImageUploadPayload,
@@ -87,6 +92,73 @@ export async function uploadStagedInventoryImage({
   )
 
   return data.data
+}
+
+/** Stages one gallery file and links it to the row when a token is supplied. */
+export async function uploadGalleryImage({
+  clientOperationId,
+  image,
+  rowToken,
+  expectedRevision,
+  onProgress,
+}: GalleryUploadPayload): Promise<GalleryImageUploadResponse> {
+  const formData = new FormData()
+  formData.append('clientOperationId', clientOperationId)
+  formData.append('image', image)
+  if (rowToken) formData.append('rowToken', rowToken)
+  if (expectedRevision !== undefined) formData.append('expectedRevision', String(expectedRevision))
+
+  const { data } = await apiClient.post<ApiSuccessResponse<GalleryImageUploadResponse>>(
+    '/inventory/workbook/gallery/images',
+    formData,
+    {
+      headers: { 'Content-Type': undefined },
+      onUploadProgress: onProgress,
+    },
+  )
+
+  return data.data
+}
+
+/** Retries only the association of already-uploaded media; never re-uploads. */
+export async function linkGalleryUploads({
+  rowToken,
+  expectedRevision,
+  uploadIds,
+}: GalleryLinkPayload): Promise<GalleryMutationResponse> {
+  const { data } = await apiClient.post<ApiSuccessResponse<GalleryMutationResponse>>('/inventory/workbook/gallery/link', {
+    rowToken,
+    expectedRevision,
+    uploadIds,
+  })
+
+  return data.data
+}
+
+export async function mutateProductGallery({
+  rowToken,
+  expectedRevision,
+  mutation,
+}: GalleryMutationRequest): Promise<GalleryMutationResponse> {
+  const { data } = await apiClient.patch<ApiSuccessResponse<GalleryMutationResponse>>('/inventory/workbook/gallery', {
+    rowToken,
+    expectedRevision,
+    mutation,
+  })
+
+  return data.data
+}
+
+export async function retryGallerySync({ rowToken }: { rowToken: string }): Promise<GalleryMutationResponse> {
+  const { data } = await apiClient.post<ApiSuccessResponse<GalleryMutationResponse>>('/inventory/workbook/gallery/sync', {
+    rowToken,
+  })
+
+  return data.data
+}
+
+export async function discardGalleryUpload(uploadId: string): Promise<void> {
+  await apiClient.delete(`/inventory/workbook/gallery/uploads/${encodeURIComponent(uploadId)}`)
 }
 
 export async function uploadInventoryGridProductImage({

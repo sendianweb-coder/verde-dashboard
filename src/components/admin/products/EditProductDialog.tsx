@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm, type SubmitErrorHandler } from 'react-hook-form'
+import { Box, Image, Info, Package, Settings, Tag } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { ProductDraftPreview, ProductEditImages } from './ProductEditImages'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { DialogFormActions } from '@/components/shared/DialogFormActions'
 import { FormField } from '@/components/shared/FormField'
@@ -10,73 +12,91 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useCategories } from '@/hooks/useCategories'
-import { useProduct, useProductEditFields, useRetryProductWordPressSync, useUpdateProduct } from '@/hooks/useProducts'
-import { useUploadStagedInventoryImage } from '@/hooks/useInventoryWorkbook'
+import { useProduct, useProductEditFields, useRetryProductWordPressSync, useUpdateProduct, useVerifyProductGallery } from '@/hooks/useProducts'
+import { useUploadGalleryImage } from '@/hooks/useInventoryWorkbook'
 import { getErrorMessage } from '@/lib/errors'
-import { buildUpdateProductPayload, getOrUploadProductImageUrl, getProductEditDefaults, hasProductChanges, parseOptionalNumberInput, validateProductImage } from '@/lib/productEdit'
+import { buildUpdateProductPayload, getFirstInvalidProductField, getProductEditDefaults, getProductEditSection, hasProductChanges, parseOptionalNumberInput, productEditSections, validateProductImage, type ProductEditSection } from '@/lib/productEdit'
+import { getProductImageDrafts, hasProductGalleryChanges, MAX_PRODUCT_IMAGES, prepareProductGallery, type CachedProductUpload, type ProductImageDraft } from '@/lib/productEditGallery'
 import { updateProductSchema, type UpdateProductFormValues } from '@/lib/validators'
+import type { Product } from '@/types/product'
 
 interface EditProductDialogProps {
   open: boolean
   productId: string
   onOpenChange: (open: boolean) => void
 }
+const sectionIcons = [Box, Image, Info, Package, Tag, Settings]
+const controlClass = 'flex min-h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600 disabled:opacity-50'
+const errorCode = (error: unknown) => typeof error === 'object' && error !== null && 'response' in error
+  ? (error as { response?: { data?: { code?: string } } }).response?.data?.code : undefined
 
 export function EditProductDialog({ open, productId, onOpenChange }: EditProductDialogProps) {
   const productQuery = useProduct(productId)
   const editFieldsQuery = useProductEditFields(productId, open)
   const categoriesQuery = useCategories()
   const updateMutation = useUpdateProduct()
-  const uploadMutation = useUploadStagedInventoryImage()
+  const uploadMutation = useUploadGalleryImage()
+  const verifyMutation = useVerifyProductGallery()
   const retrySyncMutation = useRetryProductWordPressSync()
   const [defaults, setDefaults] = useState<UpdateProductFormValues | null>(null)
-  const [selectedImage, setSelectedImage] = useState<File | null>(null)
+  const [section, setSection] = useState<ProductEditSection>('general')
+  const [images, setImages] = useState<ProductImageDraft[]>([])
+  const [baselineImages, setBaselineImages] = useState<ProductImageDraft[]>([])
+  const [galleryRevision, setGalleryRevision] = useState(0)
+  const [galleryReady, setGalleryReady] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
+  const [uploadErrors, setUploadErrors] = useState<Record<string, string>>({})
+  const [uploaded, setUploaded] = useState<Set<string>>(new Set())
+  const [uploadingId, setUploadingId] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
   const [conflict, setConflict] = useState(false)
   const [discardOpen, setDiscardOpen] = useState(false)
   const [reloadConfirmOpen, setReloadConfirmOpen] = useState(false)
   const [reloadError, setReloadError] = useState<string | null>(null)
-  const [imagePreview, setImagePreview] = useState<string | null>(null)
   const initialized = useRef(false)
-  const imageInputRef = useRef<HTMLInputElement>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
-  const advancedRef = useRef<HTMLDetailsElement>(null)
-  const stagedImage = useRef<{ file: File; imageUrl: string } | null>(null)
-
-  const {
-    register,
-    handleSubmit,
-    reset,
-    setValue,
-    setFocus,
-    watch,
-    formState: { errors, isDirty },
-  } = useForm<UpdateProductFormValues>({
-    resolver: zodResolver(updateProductSchema),
-    mode: 'onSubmit',
+  const contentRef = useRef<HTMLDivElement>(null)
+  const stagedImages = useRef(new Map<File, CachedProductUpload>())
+  const previewUrls = useRef(new Set<string>())
+  const saveLock = useRef(false)
+  const { register, handleSubmit, reset, setValue, setFocus, formState: { errors, isDirty } } = useForm<UpdateProductFormValues>({
+    resolver: zodResolver(updateProductSchema), mode: 'onSubmit', shouldFocusError: false,
   })
 
-  useEffect(() => {
-    if (!selectedImage) {
-      setImagePreview(null)
-      return
-    }
-    const previewUrl = URL.createObjectURL(selectedImage)
-    setImagePreview(previewUrl)
-    return () => URL.revokeObjectURL(previewUrl)
-  }, [selectedImage])
+  const resetGallery = (product: Product) => {
+    const drafts = getProductImageDrafts(product)
+    setImages(drafts)
+    setBaselineImages(drafts)
+    setGalleryRevision(product.galleryRevision ?? 0)
+    setGalleryReady(!product.woocommerceId || product.galleryHydrationStatus === 'COMPLETE')
+    setUploadError(null)
+    setUploadErrors({})
+    setUploaded(new Set())
+    stagedImages.current.clear()
+    for (const url of previewUrls.current) URL.revokeObjectURL(url)
+    previewUrls.current.clear()
+  }
+
+  useEffect(() => () => {
+    for (const url of previewUrls.current) URL.revokeObjectURL(url)
+  }, [])
 
   useEffect(() => {
     if (!open) {
       initialized.current = false
       setDefaults(null)
-      setSelectedImage(null)
+      setImages([])
+      setBaselineImages([])
+      setSection('general')
       setUploadError(null)
+      setUploadErrors({})
       setConflict(false)
       setDiscardOpen(false)
       setReloadConfirmOpen(false)
       setReloadError(null)
-      stagedImage.current = null
+      stagedImages.current.clear()
+      for (const url of previewUrls.current) URL.revokeObjectURL(url)
+      previewUrls.current.clear()
       reset()
       return
     }
@@ -84,6 +104,7 @@ export function EditProductDialog({ open, productId, onOpenChange }: EditProduct
     const initialValues = getProductEditDefaults(productQuery.data, editFieldsQuery.data.salePrice)
     reset(initialValues)
     setDefaults(initialValues)
+    resetGallery(productQuery.data)
     initialized.current = true
   }, [open, productQuery.data, productQuery.isFetching, editFieldsQuery.data, editFieldsQuery.isFetching, categoriesQuery.data, categoriesQuery.isLoading, reset])
 
@@ -92,115 +113,146 @@ export function EditProductDialog({ open, productId, onOpenChange }: EditProduct
     if (defaults && currentUpdatedAt && currentUpdatedAt !== defaults.expectedUpdatedAt) setConflict(true)
   }, [currentUpdatedAt, defaults])
 
+  const galleryDirty = hasProductGalleryChanges(images, baselineImages)
+  const dirty = isDirty || galleryDirty
+  const isSaving = saving || updateMutation.isPending || uploadMutation.isPending || verifyMutation.isPending
+  const disabled = isSaving || !defaults
   const closeEditor = () => {
     const returnFocus = returnFocusRef.current
     onOpenChange(false)
+    window.requestAnimationFrame(() => { if (returnFocus?.isConnected) returnFocus.focus() })
+  }
+  const requestClose = () => {
+    if (saveLock.current || isSaving) return
+    if (dirty) setDiscardOpen(true)
+    else closeEditor()
+  }
+  const goToSection = (next: ProductEditSection, focus = true) => {
+    setSection(next)
     window.requestAnimationFrame(() => {
-      if (returnFocus?.isConnected) returnFocus.focus()
+      if (contentRef.current) contentRef.current.scrollTop = 0
+      if (focus) document.getElementById(`edit-${next}-heading`)?.focus({ preventScroll: true })
     })
   }
-
-  const requestClose = () => {
-    if (isDirty || selectedImage) {
-      setDiscardOpen(true)
-    } else {
-      closeEditor()
-    }
-  }
-
   const onInvalid: SubmitErrorHandler<UpdateProductFormValues> = (formErrors) => {
-    const firstField = Object.keys(formErrors)[0] as keyof UpdateProductFormValues | undefined
-    if (!firstField) return
-    if (firstField === 'attributesJson' || firstField === 'metaJson') {
-      if (advancedRef.current) advancedRef.current.open = true
-      window.setTimeout(() => setFocus(firstField), 0)
-    } else {
-      setFocus(firstField)
-    }
+    const field = getFirstInvalidProductField(Object.keys(formErrors)) as keyof UpdateProductFormValues | undefined
+    if (!field) return
+    goToSection(getProductEditSection(field), false)
+    window.requestAnimationFrame(() => {
+      if (field === 'imageUrl') {
+        const input = document.getElementById('edit-gallery-url')
+        const details = input?.closest('details')
+        if (details) details.open = true
+        input?.focus()
+      } else setFocus(field)
+    })
   }
-
-  const handleImageSelection = (event: ChangeEvent<HTMLInputElement>) => {
-    const image = event.target.files?.[0] ?? null
-    setUploadError(null)
-    if (!image) {
-      setSelectedImage(null)
-      stagedImage.current = null
-      return
-    }
-    const validationError = validateProductImage(image)
-    if (validationError) {
-      setUploadError(validationError)
-      event.target.value = ''
-      return
-    }
-    stagedImage.current = null
-    setSelectedImage(image)
-  }
-
-  const clearSelectedImage = () => {
-    setSelectedImage(null)
-    stagedImage.current = null
-    if (imageInputRef.current) imageInputRef.current.value = ''
-  }
-
-  const submit = async (values: UpdateProductFormValues) => {
-    if (!defaults) return
-    let payload = buildUpdateProductPayload(values, defaults)
-    if (selectedImage) {
-      try {
-        const imageUrl = await getOrUploadProductImageUrl(
-          selectedImage,
-          stagedImage.current,
-          (image) => uploadMutation.mutateAsync({ image }),
-        )
-        stagedImage.current = { file: selectedImage, imageUrl }
-        payload = { ...payload, imageUrl }
-      } catch (error) {
-        setUploadError(getErrorMessage(error, { context: 'update' }))
-        return
+  const changeImages = (next: ProductImageDraft[]) => {
+    for (const image of images) {
+      if (image.file && !next.some((candidate) => candidate.id === image.id)) {
+        URL.revokeObjectURL(image.url)
+        previewUrls.current.delete(image.url)
       }
     }
-    if (!hasProductChanges(payload)) {
-      toast.info('No product changes to save.')
-      closeEditor()
-      return
+    setImages(next)
+    const remainingIds = new Set(next.map((image) => image.id))
+    setUploadErrors((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => remainingIds.has(id))))
+    setUploaded((previous) => new Set([...previous].filter((id) => remainingIds.has(id))))
+    setValue('imageUrl', next[0]?.file ? '' : next[0]?.url ?? '', { shouldDirty: false, shouldValidate: Boolean(errors.imageUrl) })
+    setUploadError(null)
+  }
+  const addFiles = (files: File[]) => {
+    if (!files.length) return
+    if (files.length + images.length > MAX_PRODUCT_IMAGES) { setUploadError(`Add up to ${MAX_PRODUCT_IMAGES} images. Remove an image before adding more.`); return }
+    for (const file of files) {
+      const message = validateProductImage(file)
+      if (message) { setUploadError(`${file.name}: ${message}`); return }
     }
+    changeImages([...images, ...files.map((file) => {
+      const url = URL.createObjectURL(file)
+      previewUrls.current.add(url)
+      return { id: crypto.randomUUID(), clientOperationId: crypto.randomUUID(), file, url, name: file.name }
+    })])
+  }
+  const uploadImage = async (image: ProductImageDraft & { file: File }) => {
+    setUploadingId(image.id)
+    setUploadErrors((previous) => ({ ...previous, [image.id]: '' }))
     try {
+      const result = await uploadMutation.mutateAsync({ image: image.file, clientOperationId: image.clientOperationId! })
+      const cached = { uploadId: result.upload.uploadId, imageUrl: result.upload.imageUrl }
+      stagedImages.current.set(image.file, cached)
+      setUploaded((previous) => new Set(previous).add(image.id))
+      return cached
+    } catch (error) {
+      setUploadErrors((previous) => ({ ...previous, [image.id]: getErrorMessage(error, { context: 'update' }) }))
+      throw error
+    } finally { setUploadingId(null) }
+  }
+  const retryUpload = async (image: ProductImageDraft) => {
+    if (!image.file || saveLock.current) return
+    saveLock.current = true
+    setSaving(true)
+    try { await uploadImage({ ...image, file: image.file }); setUploadError(null) }
+    catch (error) { setUploadError(getErrorMessage(error, { context: 'update' })) }
+    finally { saveLock.current = false; setSaving(false) }
+  }
+  const submit = async (values: UpdateProductFormValues) => {
+    if (!defaults || saveLock.current) return
+    saveLock.current = true
+    setSaving(true)
+    try {
+      let payload = buildUpdateProductPayload(values, defaults)
+      // The server projects the cover from the ordered gallery, never from a blob preview URL.
+      delete payload.imageUrl
+      if (galleryDirty) {
+        try {
+          const gallery = await prepareProductGallery(images, stagedImages.current, uploadImage)
+          payload = { ...payload, images: gallery, expectedGalleryRevision: galleryRevision }
+        } catch (error) {
+          setUploadError(getErrorMessage(error, { context: 'update' }))
+          goToSection('images')
+          return
+        }
+      }
+      if (!hasProductChanges(payload)) { toast.info('No product changes to save.'); closeEditor(); return }
       const result = await updateMutation.mutateAsync({ id: productId, payload })
       if (result.wordPressSync?.status === 'failed') {
         const retry = result.wordPressSync.auditId
         toast.error(`Product saved; WordPress sync failed. ${result.wordPressSync.message ?? ''}`.trim(), {
-          ...(retry ? {
-            action: {
-              label: 'Retry sync',
-              onClick: async () => {
-                try {
-                  const retryResult = await retrySyncMutation.mutateAsync(retry)
-                  if (retryResult.status === 'failed') throw new Error(retryResult.message ?? 'WordPress sync failed again.')
-                  toast.success('WordPress sync completed.')
-                } catch (error) {
-                  toast.error(getErrorMessage(error, { context: 'update' }))
-                }
-              },
-            },
-          } : {}),
+          duration: Infinity,
+          ...(retry ? { action: { label: 'Retry sync', onClick: async () => {
+            try {
+              const retried = await retrySyncMutation.mutateAsync(retry)
+              if (retried.status === 'failed') throw new Error(retried.message ?? 'WordPress sync failed again.')
+              if (retried.status === 'disabled') toast.info('WordPress sync is disabled. The product is saved in the app.')
+              else toast.success('WordPress sync completed.')
+            } catch (error) { toast.error(getErrorMessage(error, { context: 'update' })) }
+          } } } : {}),
         })
-      } else {
-        toast.success('Product saved.')
-      }
+      } else if (result.wordPressSync?.status === 'disabled') toast.success('Product saved in the app. WordPress sync is disabled.')
+      else toast.success('Product saved.')
       closeEditor()
     } catch (error) {
-      const code = typeof error === 'object' && error !== null && 'response' in error
-        ? (error as { response?: { data?: { code?: string } } }).response?.data?.code
-        : undefined
-      if (code === 'PRODUCT_CONFLICT') {
-        setConflict(true)
-      } else {
-        toast.error(getErrorMessage(error, { context: 'update' }))
-      }
-    }
+      if (errorCode(error) === 'PRODUCT_CONFLICT' || errorCode(error) === 'GALLERY_REVISION_CONFLICT') setConflict(true)
+      else if (errorCode(error) === 'GALLERY_HYDRATION_REQUIRED') { setUploadError(getErrorMessage(error, { context: 'update' })); goToSection('images') }
+      else toast.error(getErrorMessage(error, { context: 'update' }))
+    } finally { saveLock.current = false; setSaving(false) }
   }
-
+  const verifyGallery = async () => {
+    if (!defaults || saveLock.current) return
+    saveLock.current = true
+    try {
+      const product = await verifyMutation.mutateAsync({ id: productId, expectedUpdatedAt: defaults.expectedUpdatedAt })
+      resetGallery(product)
+      setValue('expectedUpdatedAt', product.updatedAt)
+      setValue('imageUrl', product.imageUrl ?? '')
+      setDefaults((previous) => previous ? { ...previous, expectedUpdatedAt: product.updatedAt, imageUrl: product.imageUrl ?? '' } : previous)
+      setConflict(false)
+    } catch (error) {
+      if (errorCode(error) === 'PRODUCT_CONFLICT') setConflict(true)
+      setUploadError(getErrorMessage(error, { context: 'load' }))
+    } finally { saveLock.current = false }
+  }
   const reloadLatest = async () => {
     setReloadError(null)
     const [latestProduct, latestFields] = await Promise.all([productQuery.refetch(), editFieldsQuery.refetch()])
@@ -208,277 +260,94 @@ export function EditProductDialog({ open, productId, onOpenChange }: EditProduct
       setReloadError(getErrorMessage(latestProduct.error ?? latestFields.error, { context: 'load' }))
       throw new Error('Unable to reload the latest product.')
     }
-    const freshValues = getProductEditDefaults(latestProduct.data, latestFields.data.salePrice)
-    reset(freshValues)
-    setDefaults(freshValues)
+    const fresh = getProductEditDefaults(latestProduct.data, latestFields.data.salePrice)
+    reset(fresh)
+    setDefaults(fresh)
+    resetGallery(latestProduct.data)
     setConflict(false)
-    clearSelectedImage()
-    setUploadError(null)
   }
 
+  const renderField = (field: keyof UpdateProductFormValues, label: string, kind: 'text' | 'textarea' | 'money' | 'number' | 'measurement' | 'integer' | 'json' = 'text', hint?: string) => {
+    const id = `edit-product-${field}`
+    const numeric = ['money', 'number', 'measurement', 'integer'].includes(kind)
+    const props = {
+      id, disabled, 'aria-invalid': Boolean(errors[field]), 'aria-describedby': errors[field] ? `${id}-error` : undefined,
+      ...register(field, numeric ? field === 'regularPrice' ? { valueAsNumber: true } : { setValueAs: parseOptionalNumberInput } : undefined),
+    }
+    return <FormField key={field} htmlFor={id} label={label} hint={hint} error={errors[field]?.message}>
+      {kind === 'textarea' || kind === 'json' ? <textarea {...props} className={`${controlClass} ${kind === 'json' ? 'min-h-48 font-mono text-xs' : 'min-h-24'}`} /> : <Input {...props} type={numeric ? 'number' : 'text'} min={kind === 'integer' ? undefined : numeric ? kind === 'measurement' ? '0.001' : '0' : undefined} step={kind === 'integer' ? '1' : kind === 'money' ? '0.01' : field === 'weightKg' || field === 'lowStockAmount' ? '0.001' : '0.01'} />}
+    </FormField>
+  }
+  const renderCheck = (field: 'backordersAllowed' | 'published' | 'featured' | 'allowReviews', label: string) => <label className="flex min-h-10 items-center gap-3 text-sm text-text-primary"><input type="checkbox" className="size-4 accent-brand-600 focus-visible:outline-2 focus-visible:outline-brand-600" disabled={disabled} {...register(field)} />{label}</label>
+  const activeSection = productEditSections.find((entry) => entry.id === section)!
+  const invalidSections = new Set(Object.keys(errors).map(getProductEditSection))
+  if (uploadError || Object.values(uploadErrors).some(Boolean)) invalidSections.add('images')
   const isLoading = !defaults && (productQuery.isLoading || productQuery.isFetching || editFieldsQuery.isLoading || editFieldsQuery.isFetching || categoriesQuery.isLoading)
   const loadError = !defaults ? productQuery.error ?? editFieldsQuery.error ?? categoriesQuery.error : null
-  const isSaving = updateMutation.isPending || uploadMutation.isPending
-  const disabled = isSaving || !defaults
-  const imageUrlRegistration = register('imageUrl')
-  const watchedImageUrl = watch('imageUrl')
-  const previewSource = imagePreview || watchedImageUrl
+  const panelClass = 'space-y-5 [&[hidden]]:hidden'
 
-  return (
-    <>
-      <Dialog open={open} onOpenChange={(nextOpen) => nextOpen ? onOpenChange(true) : requestClose()}>
-        <DialogContent
-          className="flex max-h-[92dvh] w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden p-0 sm:w-full sm:max-w-4xl"
-          onOpenAutoFocus={() => {
-            const activeElement = document.activeElement
-            returnFocusRef.current = activeElement instanceof HTMLElement ? activeElement : null
-          }}
-        >
-          <div className="border-b border-border p-5 sm:p-6">
-            <DialogHeader>
-              <DialogTitle>Edit product</DialogTitle>
-              <DialogDescription>
-                Save catalog changes separately from stock and costing. Total, reserved, and available quantities are not edited here.
-              </DialogDescription>
-            </DialogHeader>
-          </div>
-
-          {isLoading ? (
-            <p className="p-6 text-sm text-text-secondary" role="status">Loading product details...</p>
-          ) : loadError ? (
-            <p className="m-6 rounded-lg border border-error/30 bg-error/5 p-3 text-sm text-error" role="alert">
-              {getErrorMessage(loadError, { context: 'load' })}
-            </p>
-          ) : productQuery.data && categoriesQuery.data ? (
-            <form className="min-h-0 overflow-y-auto" onSubmit={handleSubmit(submit, onInvalid)} noValidate>
-              <div className="space-y-6 p-5 sm:p-6">
-                <section aria-labelledby="edit-identity-heading" className="space-y-3">
-                  <h3 id="edit-identity-heading" className="text-sm font-semibold text-text-primary">Identity</h3>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <FormField htmlFor="edit-product-name" label="Product name" error={errors.name?.message}>
-                      <Input id="edit-product-name" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? 'edit-product-name-error' : undefined} disabled={disabled} {...register('name')} />
-                    </FormField>
-                    <FormField htmlFor="edit-product-sku" label="SKU" error={errors.sku?.message}>
-                      <Input id="edit-product-sku" aria-invalid={Boolean(errors.sku)} aria-describedby={errors.sku ? 'edit-product-sku-error' : undefined} disabled={disabled} {...register('sku')} />
-                    </FormField>
-                    <FormField htmlFor="edit-product-category" label="Category" hint="Choose Uncategorized to clear the category." error={errors.categoryId?.message}>
-                      <select id="edit-product-category" aria-invalid={Boolean(errors.categoryId)} aria-describedby={errors.categoryId ? 'edit-product-category-error' : undefined} className="flex h-9 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600 disabled:opacity-50" disabled={disabled} {...register('categoryId')}>
-                        <option value="">Uncategorized</option>
-                        {categoriesQuery.data.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
-                      </select>
-                    </FormField>
-                    <FormField htmlFor="edit-product-slug" label="Slug" error={errors.slug?.message}>
-                      <Input id="edit-product-slug" aria-invalid={Boolean(errors.slug)} aria-describedby={errors.slug ? 'edit-product-slug-error' : undefined} disabled={disabled} {...register('slug')} />
-                    </FormField>
-                  </div>
-                </section>
-
-                <section aria-labelledby="edit-description-heading" className="space-y-3">
-                  <h3 id="edit-description-heading" className="text-sm font-semibold text-text-primary">Descriptions and specifications</h3>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <FormField htmlFor="edit-product-description" label="Description" error={errors.description?.message}>
-                      <textarea id="edit-product-description" aria-invalid={Boolean(errors.description)} aria-describedby={errors.description ? 'edit-product-description-error' : undefined} className="min-h-24 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600 disabled:opacity-50" disabled={disabled} {...register('description')} />
-                    </FormField>
-                    <FormField htmlFor="edit-product-short-description" label="Short description" error={errors.shortDescription?.message}>
-                      <textarea id="edit-product-short-description" aria-invalid={Boolean(errors.shortDescription)} aria-describedby={errors.shortDescription ? 'edit-product-short-description-error' : undefined} className="min-h-24 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600 disabled:opacity-50" disabled={disabled} {...register('shortDescription')} />
-                    </FormField>
-                    <FormField htmlFor="edit-product-latin-name" label="Latin name" error={errors.latinName?.message}>
-                      <Input id="edit-product-latin-name" aria-invalid={Boolean(errors.latinName)} aria-describedby={errors.latinName ? 'edit-product-latin-name-error' : undefined} disabled={disabled} {...register('latinName')} />
-                    </FormField>
-                    <FormField htmlFor="edit-product-pot-size" label="Pot size" error={errors.potSize?.message}>
-                      <Input id="edit-product-pot-size" aria-invalid={Boolean(errors.potSize)} aria-describedby={errors.potSize ? 'edit-product-pot-size-error' : undefined} disabled={disabled} {...register('potSize')} />
-                    </FormField>
-                    <FormField htmlFor="edit-product-display-height" label="Display height" error={errors.height?.message}>
-                      <Input id="edit-product-display-height" aria-invalid={Boolean(errors.height)} aria-describedby={errors.height ? 'edit-product-display-height-error' : undefined} disabled={disabled} {...register('height')} />
-                    </FormField>
-                    <FormField htmlFor="edit-product-unit" label="Unit of measure" error={errors.unitOfMeasure?.message}>
-                      <Input id="edit-product-unit" aria-invalid={Boolean(errors.unitOfMeasure)} aria-describedby={errors.unitOfMeasure ? 'edit-product-unit-error' : undefined} disabled={disabled} {...register('unitOfMeasure')} />
-                    </FormField>
-                    <FormField htmlFor="edit-product-shape" label="Shape" error={errors.shape?.message}>
-                      <Input id="edit-product-shape" aria-invalid={Boolean(errors.shape)} aria-describedby={errors.shape ? 'edit-product-shape-error' : undefined} disabled={disabled} {...register('shape')} />
-                    </FormField>
-                    <FormField htmlFor="edit-product-origin" label="Origin" error={errors.origin?.message}>
-                      <Input id="edit-product-origin" aria-invalid={Boolean(errors.origin)} aria-describedby={errors.origin ? 'edit-product-origin-error' : undefined} disabled={disabled} {...register('origin')} />
-                    </FormField>
-                    <FormField htmlFor="edit-product-color-type" label="Color type" error={errors.colorType?.message}>
-                      <Input id="edit-product-color-type" aria-invalid={Boolean(errors.colorType)} aria-describedby={errors.colorType ? 'edit-product-color-type-error' : undefined} disabled={disabled} {...register('colorType')} />
-                    </FormField>
-                    <FormField htmlFor="edit-product-pot-type" label="Pot type" error={errors.potType?.message}>
-                      <Input id="edit-product-pot-type" aria-invalid={Boolean(errors.potType)} aria-describedby={errors.potType ? 'edit-product-pot-type-error' : undefined} disabled={disabled} {...register('potType')} />
-                    </FormField>
-                  </div>
-                </section>
-
-                <section aria-labelledby="edit-image-heading" className="space-y-3">
-                  <h3 id="edit-image-heading" className="text-sm font-semibold text-text-primary">Primary image</h3>
-                  <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
-                    <div className="space-y-3">
-                      <FormField htmlFor="edit-product-image-url" label="Image URL" hint="Paste an HTTP or HTTPS URL, or select a file below." error={errors.imageUrl?.message}>
-                        <Input
-                          id="edit-product-image-url"
-                          type="url"
-                          aria-invalid={Boolean(errors.imageUrl)}
-                          aria-describedby={errors.imageUrl ? 'edit-product-image-url-error' : undefined}
-                          disabled={disabled}
-                          {...imageUrlRegistration}
-                          onChange={(event) => {
-                            imageUrlRegistration.onChange(event)
-                            if (selectedImage) clearSelectedImage()
-                          }}
-                        />
-                      </FormField>
-                      <FormField htmlFor="edit-product-image-file" label="Image file" hint="JPEG, PNG, or WebP up to 5 MB. Uploads only when you save.">
-                        <Input ref={imageInputRef} id="edit-product-image-file" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" disabled={disabled} onChange={handleImageSelection} />
-                      </FormField>
-                      {uploadError ? <p className="text-sm text-error" role="alert">{uploadError}</p> : null}
-                      <Button type="button" variant="secondary" size="sm" disabled={disabled || (!selectedImage && !watchedImageUrl && !imagePreview)} onClick={() => {
-                        clearSelectedImage()
-                        setValue('imageUrl', '', { shouldDirty: true, shouldValidate: true })
-                      }}>Remove image</Button>
+  return <>
+    <Dialog open={open} onOpenChange={(nextOpen) => nextOpen ? onOpenChange(true) : requestClose()}>
+      <DialogContent className="flex h-[100dvh] max-h-[100dvh] w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 md:h-[min(850px,calc(100dvh-3rem))] md:max-h-[calc(100dvh-3rem)] md:w-[calc(100%-3rem)] md:rounded-xl md:max-w-6xl" onOpenAutoFocus={() => { const active = document.activeElement; returnFocusRef.current = active instanceof HTMLElement ? active : null }}>
+        <div className="shrink-0 border-b border-border px-5 py-4 pr-12 sm:px-6">
+          <DialogHeader><DialogTitle className="text-xl">Edit product</DialogTitle><DialogDescription className="break-words">{productQuery.data ? `${productQuery.data.name} · ${productQuery.data.sku}` : 'Loading product details…'}</DialogDescription></DialogHeader>
+        </div>
+        {isLoading ? <p className="p-6 text-sm text-text-secondary" role="status">Loading product details…</p> : loadError ? <div className="space-y-3 p-6"><p role="alert" className="text-sm text-error">{getErrorMessage(loadError, { context: 'load' })}</p><Button variant="secondary" onClick={() => { void productQuery.refetch(); void editFieldsQuery.refetch(); void categoriesQuery.refetch() }}>Retry loading</Button></div> : defaults && productQuery.data && categoriesQuery.data ? (
+          <form className="flex min-h-0 flex-1 flex-col" onSubmit={handleSubmit(submit, onInvalid)} noValidate aria-busy={isSaving}>
+            <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+              <aside className="shrink-0 border-b border-border bg-background px-4 py-3 md:flex md:w-56 md:flex-col md:border-b-0 md:border-r md:p-3">
+                <div className="flex items-center gap-3 md:hidden"><label htmlFor="edit-product-section" className="text-sm font-medium">Section</label><select id="edit-product-section" className={controlClass} value={section} onChange={(event) => goToSection(event.target.value as ProductEditSection)}>{productEditSections.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}{invalidSections.has(entry.id) ? ' · needs attention' : ''}</option>)}</select></div>
+                <nav className="hidden space-y-1 md:block" aria-label="Product editor sections">
+                  {productEditSections.map((entry, index) => { const Icon = sectionIcons[index]; const invalid = invalidSections.has(entry.id); return <button key={entry.id} type="button" aria-controls={`edit-panel-${entry.id}`} aria-current={section === entry.id ? 'true' : undefined} onClick={() => goToSection(entry.id)} className={`flex min-h-11 w-full items-center gap-3 rounded-lg border px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-brand-600 ${invalid ? 'border-error/40 text-error' : section === entry.id ? 'border-brand-600/20 bg-brand-50 font-medium text-brand-700' : 'border-transparent text-text-secondary hover:bg-surface'}`}><Icon className="size-4 shrink-0" strokeWidth={2} aria-hidden="true" /><span className="min-w-0 flex-1">{entry.label}{invalid ? <span className="block text-xs">Needs attention</span> : null}</span>{entry.id === 'images' ? <span className="text-xs tabular-nums">{images.length}</span> : null}</button> })}
+                </nav>
+                <div className="mt-auto hidden space-y-2 border-t border-border px-3 pt-4 text-xs text-text-secondary md:block"><p className="font-medium text-text-primary">Separate workflows</p><p>Stock quantities and costing are managed outside this editor.</p></div>
+              </aside>
+              <div ref={contentRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-5 sm:p-6">
+                <header className="mb-5"><h3 id={`edit-${section}-heading`} tabIndex={-1} className="text-lg font-semibold text-text-primary focus-visible:outline-2 focus-visible:outline-brand-600">{activeSection.label}</h3><p className="mt-1 text-sm text-text-secondary">{activeSection.description}</p></header>
+                {conflict ? <div className="mb-5 rounded-lg border border-warning/50 bg-pending-bg p-3 text-sm text-pending-text" role="alert"><p>This product changed after you opened the editor. Your draft is retained. Reload only if you want to discard your changes.</p><Button className="mt-3" type="button" variant="secondary" size="sm" disabled={disabled} onClick={() => setReloadConfirmOpen(true)}>Reload latest</Button></div> : null}
+                {reloadError ? <p className="mb-4 text-sm text-error" role="alert">{reloadError}</p> : null}
+                {Object.keys(errors).length ? <p className="mb-5 rounded-lg border border-error/30 bg-error/5 p-3 text-sm text-error" role="alert">Review {Object.keys(errors).length} {Object.keys(errors).length === 1 ? 'field' : 'fields'} before saving. Your edits have been kept.</p> : null}
+                <section id="edit-panel-general" hidden={section !== 'general'} className={panelClass} aria-label="General">
+                  <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-4 sm:grid-cols-[minmax(0,1fr)_9rem] sm:gap-5">
+                    <div className="grid content-start gap-4 sm:grid-cols-2"><div className="sm:col-span-2">{renderField('name', 'Product name')}</div>{renderField('sku', 'SKU')}
+                      <FormField htmlFor="edit-product-categoryId" label="Category" hint="Choose Uncategorized to clear the category." error={errors.categoryId?.message}><select id="edit-product-categoryId" className={controlClass} disabled={disabled} aria-invalid={Boolean(errors.categoryId)} aria-describedby={errors.categoryId ? 'edit-product-categoryId-error' : undefined} {...register('categoryId')}><option value="">Uncategorized</option>{categoriesQuery.data.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></FormField>
+                      <div className="sm:col-span-2">{renderField('slug', 'Slug')}</div>
                     </div>
-                    <div className="flex min-h-36 items-center justify-center rounded-lg border border-border bg-background p-2">
-                      {previewSource ? (
-                        <img src={previewSource} alt={`${productQuery.data.name} preview`} className="max-h-48 w-full object-contain" />
-                      ) : <p className="text-sm text-text-muted">No image</p>}
-                    </div>
+                    <div className="flex flex-col gap-2 rounded-lg border border-border bg-background p-2 text-center"><ProductDraftPreview url={images[0]?.url} alt="Current cover image" className="aspect-square w-full" /><p className="text-xs text-text-secondary">{images.length} {images.length === 1 ? 'image' : 'images'}</p><Button type="button" variant="link" size="sm" className="h-auto whitespace-normal px-1 py-2" onClick={() => goToSection('images')}>Manage images</Button></div>
                   </div>
+                  <div className="space-y-4 border-t border-border pt-5">{renderField('shortDescription', 'Short description', 'textarea')}{renderField('description', 'Description', 'textarea')}</div>
                 </section>
-
-                <section aria-labelledby="edit-pricing-heading" className="space-y-3">
-                  <h3 id="edit-pricing-heading" className="text-sm font-semibold text-text-primary">Pricing</h3>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <FormField htmlFor="edit-product-regular-price" label="Regular price" error={errors.regularPrice?.message}>
-                      <Input id="edit-product-regular-price" type="number" min="0" step="0.01" aria-invalid={Boolean(errors.regularPrice)} aria-describedby={errors.regularPrice ? 'edit-product-regular-price-error' : undefined} disabled={disabled} {...register('regularPrice', { valueAsNumber: true })} />
-                    </FormField>
-                    <FormField htmlFor="edit-product-sale-price" label="Sale price" hint="Leave blank to clear the sale price." error={errors.salePrice?.message}>
-                      <Input id="edit-product-sale-price" type="number" min="0" step="0.01" aria-invalid={Boolean(errors.salePrice)} aria-describedby={errors.salePrice ? 'edit-product-sale-price-error' : undefined} disabled={disabled} {...register('salePrice', { setValueAs: parseOptionalNumberInput })} />
-                    </FormField>
-                  </div>
+                <section id="edit-panel-images" hidden={section !== 'images'} className={panelClass} aria-label="Images"><ProductEditImages images={images} disabled={disabled} galleryReady={galleryReady} error={uploadError ?? errors.imageUrl?.message ?? null} uploadErrors={uploadErrors} uploaded={uploaded} uploadingId={uploadingId} onChange={changeImages} onAddFiles={addFiles} onRetry={(image) => void retryUpload(image)} onVerify={() => void verifyGallery()} /></section>
+                <section id="edit-panel-specifications" hidden={section !== 'specifications'} className={panelClass} aria-label="Specifications">
+                  <div className="grid gap-4 sm:grid-cols-2">{renderField('latinName', 'Latin name')}{renderField('unitOfMeasure', 'Unit of measure')}{renderField('potSize', 'Pot size')}{renderField('height', 'Display height')}{renderField('shape', 'Shape')}{renderField('origin', 'Origin')}{renderField('colorType', 'Color type')}{renderField('potType', 'Pot type')}</div>
+                  <div className="border-t border-border pt-5"><h4 className="mb-4 text-sm font-semibold">Dimensions</h4><div className="grid gap-4 sm:grid-cols-2">{renderField('weightKg', 'Weight (kg)', 'measurement', 'Leave blank to clear; positive values only.')}{renderField('lengthCm', 'Length (cm)', 'measurement', 'Leave blank to clear; positive values only.')}{renderField('widthCm', 'Width (cm)', 'measurement', 'Leave blank to clear; positive values only.')}{renderField('heightCm', 'Height (cm)', 'measurement', 'Leave blank to clear; positive values only.')}</div></div>
                 </section>
-
-                <section aria-labelledby="edit-inventory-heading" className="space-y-3">
-                  <h3 id="edit-inventory-heading" className="text-sm font-semibold text-text-primary">Inventory policy</h3>
-                  <p className="text-sm text-text-secondary">
-                    Total stock: {productQuery.data.totalQuantity}; reserved: {productQuery.data.reservedQuantity}; available: {productQuery.data.availableQuantity}. Use Adjust stock to change quantity; stock status is managed from inventory policy.
-                  </p>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <FormField htmlFor="edit-product-low-stock" label="Low-stock threshold" hint="Leave blank to use the default threshold." error={errors.lowStockAmount?.message}>
-                      <Input id="edit-product-low-stock" type="number" min="0" step="0.001" aria-invalid={Boolean(errors.lowStockAmount)} aria-describedby={errors.lowStockAmount ? 'edit-product-low-stock-error' : undefined} disabled={disabled} {...register('lowStockAmount', { setValueAs: parseOptionalNumberInput })} />
-                    </FormField>
-                    <label className="flex min-h-9 items-center gap-2 text-sm text-text-primary">
-                      <input type="checkbox" className="h-4 w-4 accent-brand-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600" disabled={disabled} {...register('backordersAllowed')} />
-                      Allow backorders
-                    </label>
-                  </div>
+                <section id="edit-panel-pricing" hidden={section !== 'pricing'} className={panelClass} aria-label="Pricing and inventory">
+                  <div className="grid gap-4 sm:grid-cols-2">{renderField('regularPrice', 'Regular price (QAR)', 'money')}{renderField('salePrice', 'Sale price (QAR)', 'money', 'Leave blank to clear the sale price.')}</div>
+                  <div className="border-t border-border pt-5"><h4 className="mb-4 text-sm font-semibold">Stock snapshot</h4><dl className="grid grid-cols-3 gap-3 rounded-lg border border-border bg-background p-4 text-sm">{([['Total', productQuery.data.totalQuantity], ['Reserved', productQuery.data.reservedQuantity], ['Available', productQuery.data.availableQuantity]] as const).map(([label, value]) => <div key={label}><dt className="text-xs text-text-secondary">{label}</dt><dd className="mt-1 text-lg font-semibold tabular-nums">{value}</dd></div>)}</dl><p className="mt-3 text-xs text-text-secondary">Use the separate Adjust stock workflow to change quantities. Costing is also managed separately.</p></div>
+                  <div className="grid gap-4 sm:grid-cols-2">{renderField('lowStockAmount', 'Low-stock threshold', 'number', 'Leave blank to use the default threshold.')}{renderCheck('backordersAllowed', 'Allow backorders')}</div>
                 </section>
-
-                <section aria-labelledby="edit-catalog-heading" className="space-y-3">
-                  <h3 id="edit-catalog-heading" className="text-sm font-semibold text-text-primary">Catalog and publishing</h3>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <FormField htmlFor="edit-product-catalog-visibility" label="Catalog visibility" error={errors.catalogVisibility?.message}>
-                      <select id="edit-product-catalog-visibility" aria-invalid={Boolean(errors.catalogVisibility)} aria-describedby={errors.catalogVisibility ? 'edit-product-catalog-visibility-error' : undefined} className="flex h-9 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600 disabled:opacity-50" disabled={disabled} {...register('catalogVisibility')}>
-                        <option value="__default__">Use default</option>
-                        <option value="visible">Visible</option>
-                        <option value="hidden">Hidden</option>
-                      </select>
-                    </FormField>
-                    <FormField htmlFor="edit-product-tags" label="Tags" error={errors.tags?.message}>
-                      <Input id="edit-product-tags" aria-invalid={Boolean(errors.tags)} aria-describedby={errors.tags ? 'edit-product-tags-error' : undefined} disabled={disabled} {...register('tags')} />
-                    </FormField>
-                    <FormField htmlFor="edit-product-brand" label="Brand" error={errors.brand?.message}>
-                      <Input id="edit-product-brand" aria-invalid={Boolean(errors.brand)} aria-describedby={errors.brand ? 'edit-product-brand-error' : undefined} disabled={disabled} {...register('brand')} />
-                    </FormField>
-                    <FormField htmlFor="edit-product-position" label="Display position" error={errors.position?.message}>
-                      <Input id="edit-product-position" type="number" step="1" aria-invalid={Boolean(errors.position)} aria-describedby={errors.position ? 'edit-product-position-error' : undefined} disabled={disabled} {...register('position', { setValueAs: parseOptionalNumberInput })} />
-                    </FormField>
-                    <label className="flex min-h-9 items-center gap-2 text-sm text-text-primary">
-                      <input type="checkbox" className="h-4 w-4 accent-brand-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600" disabled={disabled} {...register('published')} />
-                      Published
-                    </label>
-                    <label className="flex min-h-9 items-center gap-2 text-sm text-text-primary">
-                      <input type="checkbox" className="h-4 w-4 accent-brand-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600" disabled={disabled} {...register('featured')} />
-                      Featured
-                    </label>
-                    <label className="flex min-h-9 items-center gap-2 text-sm text-text-primary">
-                      <input type="checkbox" className="h-4 w-4 accent-brand-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600" disabled={disabled} {...register('allowReviews')} />
-                      Allow reviews
-                    </label>
-                  </div>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <FormField htmlFor="edit-product-purchase-note" label="Purchase note" error={errors.purchaseNote?.message}>
-                      <textarea id="edit-product-purchase-note" aria-invalid={Boolean(errors.purchaseNote)} aria-describedby={errors.purchaseNote ? 'edit-product-purchase-note-error' : undefined} className="min-h-20 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600 disabled:opacity-50" disabled={disabled} {...register('purchaseNote')} />
-                    </FormField>
-                    <FormField htmlFor="edit-product-shipping-class" label="Shipping class" error={errors.shippingClass?.message}>
-                      <Input id="edit-product-shipping-class" aria-invalid={Boolean(errors.shippingClass)} aria-describedby={errors.shippingClass ? 'edit-product-shipping-class-error' : undefined} disabled={disabled} {...register('shippingClass')} />
-                    </FormField>
-                  </div>
+                <section id="edit-panel-catalog" hidden={section !== 'catalog'} className={panelClass} aria-label="Catalog and publishing">
+                  <div className="grid gap-4 sm:grid-cols-2"><FormField htmlFor="edit-product-catalogVisibility" label="Catalog visibility" error={errors.catalogVisibility?.message}><select id="edit-product-catalogVisibility" className={controlClass} disabled={disabled} {...register('catalogVisibility')}><option value="__default__">Use default</option><option value="visible">Visible</option><option value="hidden">Hidden</option></select></FormField>{renderField('position', 'Display position', 'integer')}{renderField('tags', 'Tags')}{renderField('brand', 'Brand')}</div>
+                  <div className="grid gap-x-4 sm:grid-cols-2">{renderCheck('published', 'Published')}{renderCheck('featured', 'Featured')}{renderCheck('allowReviews', 'Allow reviews')}</div>
+                  <div className="grid gap-4 border-t border-border pt-5 sm:grid-cols-2">{renderField('purchaseNote', 'Purchase note', 'textarea')}{renderField('shippingClass', 'Shipping class')}</div>
                 </section>
-
-                <section aria-labelledby="edit-dimensions-heading" className="space-y-3">
-                  <h3 id="edit-dimensions-heading" className="text-sm font-semibold text-text-primary">Dimensions</h3>
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                    {(['weightKg', 'lengthCm', 'widthCm', 'heightCm'] as const).map((field) => {
-                      const label = field === 'weightKg' ? 'Weight (kg)' : `${field.replace('Cm', '')} (cm)`
-                      const id = `edit-product-${field}`
-                      return (
-                        <FormField key={field} htmlFor={id} label={label} hint="Leave blank to clear; values must be positive." error={errors[field]?.message}>
-                          <Input id={id} type="number" min="0.001" step={field === 'weightKg' ? '0.001' : '0.01'} aria-invalid={Boolean(errors[field])} aria-describedby={errors[field] ? `${id}-error` : undefined} disabled={disabled} {...register(field, { setValueAs: parseOptionalNumberInput })} />
-                        </FormField>
-                      )
-                    })}
-                  </div>
+                <section id="edit-panel-advanced" hidden={section !== 'advanced'} className={panelClass} aria-label="Advanced">
+                  <p className="rounded-lg border border-border bg-background p-3 text-sm text-text-secondary">Existing unknown keys are preserved unless you edit this JSON. Leave blank to clear the object.</p>
+                  <div className="space-y-4">{renderField('attributesJson', 'Attributes (JSON object)', 'json')}{renderField('metaJson', 'Meta (JSON object)', 'json')}</div>
+                  <dl className="space-y-2 border-t border-border pt-4 text-xs text-text-secondary"><div><dt className="font-medium">Product ID</dt><dd className="break-all">{productQuery.data.id}</dd></div><div><dt className="font-medium">WooCommerce ID</dt><dd>{productQuery.data.woocommerceId ?? 'Not linked'}</dd></div></dl><p className="text-xs text-text-secondary">Identifiers, timestamps, sync time and activation status are managed separately.</p>
                 </section>
-
-                <details ref={advancedRef} className="rounded-lg border border-border p-4">
-                  <summary className="cursor-pointer text-sm font-semibold text-text-primary">Advanced metadata (JSON objects)</summary>
-                  <p className="my-3 text-sm text-text-secondary">Existing unknown keys are preserved unless you edit this JSON. Leave blank to clear the object.</p>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <FormField htmlFor="edit-product-attributes" label="Attributes" error={errors.attributesJson?.message}>
-                      <textarea id="edit-product-attributes" aria-invalid={Boolean(errors.attributesJson)} aria-describedby={errors.attributesJson ? 'edit-product-attributes-error' : undefined} className="min-h-40 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600 disabled:opacity-50" disabled={disabled} {...register('attributesJson')} />
-                    </FormField>
-                    <FormField htmlFor="edit-product-meta" label="Meta" error={errors.metaJson?.message}>
-                      <textarea id="edit-product-meta" aria-invalid={Boolean(errors.metaJson)} aria-describedby={errors.metaJson ? 'edit-product-meta-error' : undefined} className="min-h-40 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600 disabled:opacity-50" disabled={disabled} {...register('metaJson')} />
-                    </FormField>
-                  </div>
-                </details>
-
-                <p className="text-xs text-text-secondary">Product ID, WooCommerce ID, created/updated timestamps, sync time, and activation status are managed separately.</p>
-                {conflict ? (
-                  <div className="rounded-lg border border-warning/50 bg-pending-bg p-3 text-sm text-pending-text" role="alert">
-                    This product changed after you opened the editor. Your draft is retained. Reload the latest version only if you want to discard your changes.
-                    <div className="mt-3">
-                      <Button type="button" variant="secondary" size="sm" onClick={() => setReloadConfirmOpen(true)}>Reload latest</Button>
-                    </div>
-                  </div>
-                ) : null}
-                {reloadError ? <p className="text-sm text-error" role="alert">{reloadError}</p> : null}
               </div>
-              <div className="sticky bottom-0 border-t border-border bg-surface-raised p-4">
-                <DialogFormActions isSubmitting={isSaving} submitLabel="Save changes" submittingLabel={uploadMutation.isPending ? 'Uploading image...' : 'Saving...'} onCancel={requestClose} />
-              </div>
-            </form>
-          ) : null}
-        </DialogContent>
-      </Dialog>
-
-      <ConfirmDialog
-        open={discardOpen}
-        onOpenChange={setDiscardOpen}
-        title="Discard product changes?"
-        description="Your unsaved product changes and selected image will be discarded."
-        variant="warning"
-        confirmLabel="Discard changes"
-        onConfirm={closeEditor}
-      />
-      <ConfirmDialog
-        open={reloadConfirmOpen}
-        onOpenChange={setReloadConfirmOpen}
-        title="Reload latest product?"
-        description="This replaces your current draft with the latest saved product details. Your selected image will also be cleared."
-        variant="warning"
-        confirmLabel="Reload latest"
-        onConfirm={reloadLatest}
-      />
-    </>
-  )
+            </div>
+            <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border bg-surface-raised px-5 py-4 sm:px-6">
+              <div className="text-xs text-text-secondary"><p role="status" className="flex items-center gap-2"><span aria-hidden="true" className={`size-2 rounded-full ${dirty ? 'bg-warning' : 'bg-text-muted'}`} />{dirty ? 'Unsaved changes' : 'No unsaved changes'}</p><p className="mt-1">{activeSection.label} · {productEditSections.findIndex((entry) => entry.id === section) + 1} of {productEditSections.length}</p></div>
+              <DialogFormActions isSubmitting={isSaving} submitLabel="Save changes" submittingLabel={uploadMutation.isPending ? 'Uploading images…' : verifyMutation.isPending ? 'Verifying…' : 'Saving…'} onCancel={requestClose} />
+            </footer>
+          </form>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+    <ConfirmDialog open={discardOpen} onOpenChange={setDiscardOpen} onCloseAutoFocus={(event) => { event.preventDefault(); if (contentRef.current?.isConnected) document.getElementById(`edit-${section}-heading`)?.focus(); else returnFocusRef.current?.focus() }} title="Discard product changes?" description="Your unsaved product changes and selected images will be discarded." variant="warning" confirmLabel="Discard changes" onConfirm={closeEditor} />
+    <ConfirmDialog open={reloadConfirmOpen} onOpenChange={setReloadConfirmOpen} onCloseAutoFocus={(event) => { event.preventDefault(); document.getElementById(`edit-${section}-heading`)?.focus() }} title="Reload latest product?" description="This replaces your current draft with the latest saved product details. Selected images will also be cleared." variant="warning" confirmLabel="Reload latest" onConfirm={reloadLatest} />
+  </>
 }

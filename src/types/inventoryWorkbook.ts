@@ -84,6 +84,27 @@ export interface InventoryWorkbookSheetMetadata {
   productIdColumnIndex: number
   columns: InventoryWorkbookColumnMetadata[]
   rowIdentities?: Record<string, string>
+  rowGalleries?: Record<string, InventoryGalleryRowState>
+}
+
+export type InventoryGallerySyncStatus = 'NOT_REQUIRED' | 'PENDING' | 'SYNCED' | 'FAILED' | 'BLOCKED'
+export type InventoryGalleryHydrationStatus = 'UNKNOWN' | 'COMPLETE' | 'PARTIAL'
+
+export interface InventoryGalleryImage {
+  key: string
+  url: string
+  altText: string | null
+  attachmentId: number | null
+  siteUrl: string | null
+}
+
+export interface InventoryGalleryRowState {
+  productId: string
+  revision: number
+  syncStatus: InventoryGallerySyncStatus
+  syncError: string | null
+  hydrationStatus: InventoryGalleryHydrationStatus
+  images: InventoryGalleryImage[]
 }
 
 export interface InventoryWorkbookMetadata {
@@ -137,6 +158,8 @@ export interface CreateInventoryGridProductBody {
   tags?: string | null
   brand?: string | null
   imageUploadPending?: boolean
+  stagedUploadIds?: string[]
+  clientMutationId?: string
 }
 
 export interface CreateInventoryGridProductPayload {
@@ -170,15 +193,59 @@ export interface UploadStagedInventoryImagePayload {
 }
 
 export interface StagedInventoryImageUploadResult {
+  uploadId: string
   attachmentId: number
   imageUrl: string
 }
 
-export interface DraftInventoryImageTarget {
-  kind: 'draft'
-  sheetId: string
-  rowIndex: number
-  columnIndex: number
+export interface GalleryImageUploadResponse {
+  upload: {
+    uploadId: string
+    attachmentId: number
+    imageUrl: string
+    width: number
+    height: number
+  }
+  linked: boolean
+  productId?: string
+  rowToken?: string
+  updatedAt?: string
+  gallery?: InventoryGalleryRowState
+  error?: { code: string; message: string }
+}
+
+export interface GalleryMutationResponse {
+  productId: string
+  rowToken: string
+  updatedAt: string
+  changed: boolean
+  gallery: InventoryGalleryRowState
+}
+
+export type GalleryMutationPayload =
+  | { action: 'APPEND'; uploadIds: string[] }
+  | { action: 'REORDER'; keys: string[] }
+  | { action: 'REMOVE'; key: string }
+  | { action: 'CLEAR' }
+
+export interface GalleryUploadPayload {
+  clientOperationId: string
+  image: File
+  rowToken?: string
+  expectedRevision?: number
+  onProgress?: (progress: UploadStagedInventoryImageProgress) => void
+}
+
+export interface GalleryMutationRequest {
+  rowToken: string
+  expectedRevision: number
+  mutation: GalleryMutationPayload
+}
+
+export interface GalleryLinkPayload {
+  rowToken: string
+  expectedRevision: number
+  uploadIds: string[]
 }
 
 export interface SaveInventoryWorkbookRequest {
@@ -263,6 +330,8 @@ export interface InventoryWorkbookSaveRowResult {
   wordPressSync?: InventoryWorkbookWordPressSyncResult
   refreshedRowToken?: string
   refreshedUpdatedAt?: string
+  gallery?: InventoryGalleryRowState
+  imageUrl?: string | null
   message?: string
   code?: string
 }

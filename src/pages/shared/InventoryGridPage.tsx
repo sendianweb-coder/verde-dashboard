@@ -1,15 +1,16 @@
 import { useQueryClient } from '@tanstack/react-query'
+import { isAxiosError } from 'axios'
 import { AlertCircle, CheckCircle2, Columns3, Maximize2, Minimize2, Plus, RefreshCw, Save, Trash2, Upload } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import './inventoryGrid.css'
-import { getInventoryWorkbook } from '@/api/inventoryWorkbook.api'
+import { getInventoryWorkbook, discardGalleryUpload } from '@/api/inventoryWorkbook.api'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { DialogFormActions } from '@/components/shared/DialogFormActions'
 import { FormField } from '@/components/shared/FormField'
-import { ImageUrlEditorDialog, type ImageUrlEditorTarget, type InventoryImageEditorTarget } from '@/components/shared/inventory/ImageUrlEditorDialog'
+import { ProductGalleryDialog, type GalleryViewImage } from '@/components/shared/inventory/ProductGalleryDialog'
 import { InventoryColumnManager } from '@/components/shared/inventory/InventoryColumnManager'
 import { InventoryDataGrid } from '@/components/shared/inventory/InventoryDataGrid'
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -22,9 +23,11 @@ import {
   useCreateInventoryGridCategory,
   useCreateInventoryGridProduct,
   useInventoryWorkbook,
+  useLinkGalleryUploads,
+  useMutateProductGallery,
+  useRetryGallerySync,
   useSaveInventoryWorkbookChanges,
-  useUploadInventoryWorkbookImage,
-  useUploadStagedInventoryImage,
+  useUploadGalleryImage,
 } from '@/hooks/useInventoryWorkbook'
 import { useRuntimeSettings, useUpdateSettings } from '@/hooks/useSettings'
 import { getErrorMessage } from '@/lib/errors'
@@ -53,6 +56,24 @@ import {
   type InventoryGridRow,
   type InventoryGridSession,
 } from '@/lib/inventoryGrid/gridAdapter'
+import {
+  applyGalleryResponseToRow,
+  applyGalleryResponseToSession,
+  galleryFileError,
+  prepareGalleryUploadOperation,
+  hasPendingGalleryWork,
+  assertGalleryReloadSafe,
+  recoverGalleryRow,
+  canReapplyGalleryIntent,
+  getRowGallery,
+  getRowGalleryImages,
+  makeGalleryImageMainKeys,
+  MAX_GALLERY_IMAGES,
+  moveGalleryImageKeys,
+  type GallerySelection,
+  type PendingGalleryFile,
+} from '@/lib/inventoryGrid/gallery'
+import type { GalleryMutationResponse, GalleryMutationPayload } from '@/types/inventoryWorkbook'
 import { getWorkbookRefreshMode } from '@/lib/inventoryGrid/refreshPolicy'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/store/authStore'
@@ -80,7 +101,7 @@ function SaveSummary({ result }: { result: InventoryWorkbookChangesResponse }) {
   return <div className="rounded-xl border border-border bg-surface p-4" role="status"><div className="flex items-start gap-3"><CheckCircle2 className="mt-1 size-5 text-verde-600" /><div className="min-w-0"><p className="font-semibold">Workbook save complete</p><p className="mt-1 text-sm text-text-secondary">{result.summary.changedRows} changed · {result.summary.skippedRows} unchanged · {result.summary.failedRows} failed · {result.summary.conflictedRows} conflicts</p>{problems.length > 0 ? <ul className="mt-2 space-y-1 text-sm text-red-700">{problems.slice(0, 10).map((row) => <li key={`${row.sheetId}-${row.rowIndex}-${row.code}`}>{row.sheetName} row {row.displayRowNumber}: {row.wordPressSync?.status === 'failed' ? `Saved locally; WordPress sync failed: ${row.wordPressSync.message ?? 'retry through the existing sync workflow'}` : row.message ?? row.code ?? row.status}</li>)}</ul> : null}</div></div></div>
 }
 
-type StagedImage = { target: ImageUrlEditorTarget; image: File; previewUrl: string }
+type StagedDraftImage = { uploadId: string; attachmentId: number; imageUrl: string; key: string }
 type DraftState = 'editing' | 'creating' | 'created' | 'failed'
 type InventoryColumnLayoutState = { key: string; layout: InventoryColumnLayout; storageAvailable: boolean }
 
@@ -88,6 +109,7 @@ const getFieldFromEvent = (event: CellEditRequestEvent<InventoryGridRow>) => eve
 
 export function InventoryGridPage() {
   const role = useAuthStore((state) => state.role)
+  const actorId = useAuthStore((state) => state.user?.id)
   const runtime = useRuntimeSettings()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -95,19 +117,22 @@ export function InventoryGridPage() {
   const saveMutation = useSaveInventoryWorkbookChanges()
   const archiveMutation = useArchiveInventoryWorkbookRow()
   const createMutation = useCreateInventoryGridProduct()
-  const uploadPersistedImageMutation = useUploadInventoryWorkbookImage()
-  const uploadDraftImageMutation = useUploadStagedInventoryImage()
+  const galleryUploadMutation = useUploadGalleryImage()
+  const galleryLinkMutation = useLinkGalleryUploads()
+  const galleryMutation = useMutateProductGallery()
+  const gallerySyncMutation = useRetryGallerySync()
   const createCategoryMutation = useCreateInventoryGridCategory()
   const updateSettingsMutation = useUpdateSettings()
   const gridApiRef = useRef<GridApi<InventoryGridRow> | null>(null)
   const sessionSourceRef = useRef<object | null>(null)
   const sessionGenerationRef = useRef(0)
   const roleRef = useRef(role)
+  const actorRef = useRef(actorId)
   const runtimeVersionRef = useRef<number | undefined>(undefined)
   const historyRef = useRef<InventoryGridHistory>(createInventoryGridHistory())
   const draftCounterRef = useRef(0)
-  const stagedRef = useRef(new Map<string, StagedImage>())
-  const uploadedImageUrlsRef = useRef(new Map<string, string>())
+  const pendingGalleryRef = useRef(new Map<string, PendingGalleryFile[]>())
+  const stagedGalleryRef = useRef(new Map<string, StagedDraftImage[]>())
   const sessionRef = useRef<InventoryGridSession | null>(null)
   const rowsRef = useRef<InventoryGridRow[]>([])
   const busyRef = useRef(false)
@@ -121,6 +146,32 @@ export function InventoryGridPage() {
   const setRows = useCallback((next: InventoryGridRow[] | ((current: InventoryGridRow[]) => InventoryGridRow[])) => {
     rowsRef.current = typeof next === 'function' ? next(rowsRef.current) : next
     setRowsState(rowsRef.current)
+  }, [])
+  const [pendingGallery, setPendingGalleryState] = useState<Map<string, PendingGalleryFile[]>>(new Map())
+  const [stagedGallery, setStagedGalleryState] = useState<Map<string, StagedDraftImage[]>>(new Map())
+  const [gallerySelection, setGallerySelection] = useState<GallerySelection | null>(null)
+  const galleryBusyRef = useRef(new Set<string>())
+  const [galleryBusyRows, setGalleryBusyRows] = useState<ReadonlySet<string>>(new Set())
+  const [galleryConflictIntents, setGalleryConflictIntents] = useState(new Map<string, GalleryMutationPayload>())
+  const [galleryConflictConfirm, setGalleryConflictConfirm] = useState(false)
+  const acquireGalleryRow = useCallback((rowId: string) => {
+    if (galleryBusyRef.current.has(rowId)) return false
+    galleryBusyRef.current.add(rowId)
+    setGalleryBusyRows(new Set(galleryBusyRef.current))
+    return true
+  }, [])
+  const releaseGalleryRow = useCallback((rowId: string, generation: number) => {
+    if (sessionGenerationRef.current !== generation) return
+    galleryBusyRef.current.delete(rowId)
+    setGalleryBusyRows(new Set(galleryBusyRef.current))
+  }, [])
+  const setPendingGallery = useCallback((updater: (current: Map<string, PendingGalleryFile[]>) => Map<string, PendingGalleryFile[]>) => {
+    pendingGalleryRef.current = updater(pendingGalleryRef.current)
+    setPendingGalleryState(new Map(pendingGalleryRef.current))
+  }, [])
+  const setStagedGallery = useCallback((updater: (current: Map<string, StagedDraftImage[]>) => Map<string, StagedDraftImage[]>) => {
+    stagedGalleryRef.current = updater(stagedGalleryRef.current)
+    setStagedGalleryState(new Map(stagedGalleryRef.current))
   }, [])
   const [activeSheetId, setActiveSheetId] = useState('')
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null)
@@ -140,7 +191,6 @@ export function InventoryGridPage() {
   const [conflict, setConflict] = useState(false)
   const [refreshConfirmOpen, setRefreshConfirmOpen] = useState(false)
   const [refreshError, setRefreshError] = useState<string | null>(null)
-  const [imageTarget, setImageTarget] = useState<InventoryImageEditorTarget | null>(null)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [fullscreenError, setFullscreenError] = useState<string | null>(null)
   const [columnPickerOpen, setColumnPickerOpen] = useState(false)
@@ -161,7 +211,7 @@ export function InventoryGridPage() {
   }, [])
 
   const assertCurrentSession = useCallback((generation: number, sessionRole: typeof role) => {
-    if (sessionGenerationRef.current !== generation || useAuthStore.getState().role !== sessionRole) throw new Error('The inventory session changed. Reload the current session before continuing.')
+    if (sessionGenerationRef.current !== generation || useAuthStore.getState().role !== sessionRole || actorRef.current !== useAuthStore.getState().user?.id) throw new Error('The inventory session changed. Reload the current session before continuing.')
   }, [])
 
   const initializeSession = useCallback((source: InventoryWorkbookResponseLike) => {
@@ -180,17 +230,34 @@ export function InventoryGridPage() {
     sessionSourceRef.current = source
   }, [setRows, setSession, setValidationErrors])
 
+  const revokePending = useCallback((items: readonly PendingGalleryFile[]) => {
+    for (const item of items) URL.revokeObjectURL(item.previewUrl)
+  }, [])
+
+  const clearGalleryWork = useCallback(() => {
+    const uploadIds = new Set([...stagedGalleryRef.current.values()].flat().map((image) => image.uploadId))
+    for (const item of [...pendingGalleryRef.current.values()].flat()) uploadIds.add(item.uploadId ?? item.operationId ?? item.id)
+    for (const uploadId of uploadIds) void discardGalleryUpload(uploadId).catch(() => undefined)
+    for (const items of pendingGalleryRef.current.values()) revokePending(items)
+    galleryBusyRef.current.clear()
+    setGalleryBusyRows(new Set())
+    setGalleryConflictIntents(new Map())
+    pendingGalleryRef.current = new Map()
+    stagedGalleryRef.current = new Map()
+    setPendingGalleryState(new Map())
+    setStagedGalleryState(new Map())
+  }, [revokePending])
+
   useEffect(() => {
-    if (roleRef.current !== role) {
+    if (roleRef.current !== role || actorRef.current !== actorId) {
       roleRef.current = role
+      actorRef.current = actorId
       sessionGenerationRef.current += 1
       sessionSourceRef.current = null
-      for (const staged of stagedRef.current.values()) URL.revokeObjectURL(staged.previewUrl)
-      stagedRef.current.clear()
-      uploadedImageUrlsRef.current.clear()
+      clearGalleryWork()
       historyRef.current = createInventoryGridHistory()
       setValidationErrors(new Map())
-      setImageTarget(null)
+      setGallerySelection(null)
       setArchiveTarget(null)
       setCategoryDialogOpen(false)
       setColumnPickerOpen(false)
@@ -199,15 +266,21 @@ export function InventoryGridPage() {
       setSession(null)
       setRows([])
     }
-  }, [role, setRows, setSession, setValidationErrors])
+  }, [actorId, clearGalleryWork, role, setRows, setSession, setValidationErrors])
 
   useEffect(() => {
     if (query.data && sessionSourceRef.current === null) initializeSession(query.data)
   }, [initializeSession, query.data])
 
   useEffect(() => () => {
-    for (const staged of stagedRef.current.values()) URL.revokeObjectURL(staged.previewUrl)
-    stagedRef.current.clear()
+    sessionGenerationRef.current += 1
+    for (const items of pendingGalleryRef.current.values()) for (const item of items) {
+      URL.revokeObjectURL(item.previewUrl)
+      void discardGalleryUpload(item.uploadId ?? item.operationId ?? item.id).catch(() => undefined)
+    }
+    for (const items of stagedGalleryRef.current.values()) for (const item of items) void discardGalleryUpload(item.uploadId).catch(() => undefined)
+    pendingGalleryRef.current.clear()
+    stagedGalleryRef.current.clear()
   }, [])
 
   const activeSheet = useMemo(() => session?.sheets.find((sheet) => sheet.sheetId === activeSheetId) ?? session?.sheets[0], [activeSheetId, session?.sheets])
@@ -241,9 +314,14 @@ export function InventoryGridPage() {
   const dirtyChanges = useMemo(() => session ? buildDirtyChanges(rows, session) : [], [rows, session])
   const unresolvedDrafts = useMemo(() => rows.filter((row) => row.kind === 'draft' && draftStates.get(row.id) !== 'created'), [draftStates, rows])
   const activePinnedDraftIds = useMemo(() => new Set(unresolvedDrafts.filter((row) => row.sheetId === activeSheet?.sheetId).map((row) => row.id)), [activeSheet?.sheetId, unresolvedDrafts])
-  const hasStagedImages = stagedRef.current.size > 0
+  const hasStagedImages = useMemo(
+    () =>
+      [...pendingGallery.values()].some((items) => items.length > 0) ||
+      [...stagedGallery.values()].some((items) => items.length > 0),
+    [pendingGallery, stagedGallery],
+  )
   const hasPendingChanges = dirtyChanges.length > 0 || unresolvedDrafts.length > 0 || hasStagedImages || validationErrors.size > 0
-  const hasLocalWork = hasPendingChanges || isEditing || Boolean(imageTarget) || Boolean(archiveTarget) || categoryDialogOpen || columnPickerOpen
+  const hasLocalWork = hasPendingChanges || galleryBusyRows.size > 0 || isEditing || Boolean(gallerySelection) || Boolean(archiveTarget) || categoryDialogOpen || columnPickerOpen
   const dirtyCellCount = dirtyChanges.reduce((total, change) => total + Object.keys(change.fields).length, 0)
   const workbookNeedsRefresh = needsRefresh || query.isStale
   const refreshMode = getWorkbookRefreshMode(hasLocalWork, workbookNeedsRefresh)
@@ -269,7 +347,7 @@ export function InventoryGridPage() {
 
   useEffect(() => {
     const handleHistoryKey = (event: KeyboardEvent) => {
-      if (busyRef.current || imageTarget || archiveTarget || categoryDialogOpen || columnPickerOpen || !(event.ctrlKey || event.metaKey) || !['z', 'Z'].includes(event.key)) return
+      if (busyRef.current || gallerySelection || archiveTarget || categoryDialogOpen || columnPickerOpen || !(event.ctrlKey || event.metaKey) || !['z', 'Z'].includes(event.key)) return
       const target = event.target as HTMLElement | null
       if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable) return
       const result = event.shiftKey ? redoInventoryGridEdit(historyRef.current) : undoInventoryGridEdit(historyRef.current)
@@ -288,7 +366,7 @@ export function InventoryGridPage() {
     }
     window.addEventListener('keydown', handleHistoryKey)
     return () => window.removeEventListener('keydown', handleHistoryKey)
-  }, [archiveTarget, categoryDialogOpen, columnPickerOpen, imageTarget, setValidationErrors, updateRows])
+  }, [archiveTarget, categoryDialogOpen, columnPickerOpen, gallerySelection, setValidationErrors, updateRows])
 
   const handleGridReady = useCallback((event: GridReadyEvent<InventoryGridRow>) => { gridApiRef.current = event.api }, [])
 
@@ -313,44 +391,264 @@ export function InventoryGridPage() {
     setSaveError(null)
   }, [activeSheet, conflict, hasLocalWork, rows, updateRows])
 
-  const stageImage = useCallback(async (target: InventoryImageEditorTarget, image: File) => {
-    if (busyRef.current) return
-    if (image.size > 5 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(image.type)) throw new Error('Select a JPEG, PNG, or WebP image up to 5 MB.')
-    if (target.kind === 'draft') {
-      const generation = sessionGenerationRef.current
-      const sessionRole = roleRef.current
-      setBusy(true)
-      try {
-        const result = await uploadDraftImageMutation.mutateAsync({ image })
-        assertCurrentSession(generation, sessionRole)
-        updateRows((current) => current.map((row) => row.sheetId === target.sheetId && row.rowIndex === target.rowIndex ? { ...row, imageUrl: result.imageUrl } : row))
-        setImageTarget(null)
-      } finally { setBusy(false) }
+  const getGalleryItems = useCallback((row: InventoryGridRow): GalleryViewImage[] => {
+    if (row.kind === 'draft') {
+      return (stagedGallery.get(row.id) ?? []).map((image) => ({ key: image.key, url: image.imageUrl, attachmentId: image.attachmentId }))
+    }
+    const gallery = getRowGallery(row)
+    if (gallery) return gallery.images.map(({ key, url, attachmentId }) => ({ key, url, attachmentId }))
+    // Server builds without gallery metadata still render the legacy main image.
+    const legacyUrl = typeof row.imageUrl === 'string' ? row.imageUrl : ''
+    return legacyUrl ? [{ key: `u:${legacyUrl}`, url: legacyUrl, attachmentId: null }] : []
+  }, [stagedGallery])
+
+  const refreshGalleryCells = useCallback(() => {
+    gridApiRef.current?.refreshCells({ columns: ['imageUrl'], force: true })
+  }, [])
+
+  const applyGalleryResult = useCallback((rowId: string, response: GalleryMutationResponse) => {
+    updateRows((current) => current.map((row) => row.id === rowId ? applyGalleryResponseToRow(row, response) : row))
+    const currentSession = sessionRef.current
+    if (currentSession) setSession(applyGalleryResponseToSession(currentSession, rowId, response))
+    refreshGalleryCells()
+  }, [refreshGalleryCells, setSession, updateRows])
+
+  const updatePendingItem = useCallback((rowId: string, itemId: string, patch: Partial<PendingGalleryFile>) => {
+    setPendingGallery((current) => {
+      const next = new Map(current)
+      next.set(rowId, (next.get(rowId) ?? []).map((item) => item.id === itemId ? { ...item, ...patch } : item))
+      return next
+    })
+  }, [setPendingGallery])
+
+  const removePendingItem = useCallback((rowId: string, itemId: string) => {
+    const target = (pendingGalleryRef.current.get(rowId) ?? []).find((item) => item.id === itemId)
+    if (target) URL.revokeObjectURL(target.previewUrl)
+    setPendingGallery((current) => {
+      const next = new Map(current)
+      next.set(rowId, (next.get(rowId) ?? []).filter((item) => item.id !== itemId))
+      return next
+    })
+  }, [setPendingGallery])
+
+  const applyDraftGalleryMutation = useCallback((rowId: string, mutation: GalleryMutationPayload) => {
+    const discard = (uploadId: string) => { void discardGalleryUpload(uploadId).catch(() => undefined) }
+    if (mutation.action === 'CLEAR') {
+      for (const image of stagedGalleryRef.current.get(rowId) ?? []) discard(image.uploadId)
+      setStagedGallery((current) => new Map(current).set(rowId, []))
       return
     }
-    const key = getSessionRowId(target.sheetId, target.rowIndex)
-    const existing = stagedRef.current.get(key)
-    if (existing) URL.revokeObjectURL(existing.previewUrl)
-    stagedRef.current.set(key, { target, image, previewUrl: URL.createObjectURL(image) })
-    setImageTarget(null)
-    setRows((current) => [...current])
-    gridApiRef.current?.refreshCells({ columns: ['imageUrl'], force: true })
-  }, [assertCurrentSession, setBusy, setRows, updateRows, uploadDraftImageMutation])
+    if (mutation.action === 'REMOVE') {
+      const target = (stagedGalleryRef.current.get(rowId) ?? []).find((image) => image.key === mutation.key)
+      if (target) discard(target.uploadId)
+      setStagedGallery((current) => new Map(current).set(rowId, (current.get(rowId) ?? []).filter((image) => image.key !== mutation.key)))
+      return
+    }
+    if (mutation.action === 'REORDER') {
+      setStagedGallery((current) => {
+        const items = current.get(rowId) ?? []
+        const byKey = new Map(items.map((image) => [image.key, image]))
+        const reordered = mutation.keys.map((key) => byKey.get(key)).filter((image): image is StagedDraftImage => Boolean(image))
+        return new Map(current).set(rowId, reordered.length === items.length ? reordered : items)
+      })
+      return
+    }
+    // APPEND from the browser always goes through an owned staged upload.
+  }, [setStagedGallery])
 
-  const uploadStagedImages = useCallback(async () => {
+  const recoverGalleryConflict = useCallback(async (rowId: string, intent?: GalleryMutationPayload) => {
     const generation = sessionGenerationRef.current
     const sessionRole = roleRef.current
-    for (const [id, staged] of [...stagedRef.current.entries()]) {
-      const row = rowsRef.current.find((candidate) => candidate.id === id)
-      if (!row?.rowToken) continue
-      const result = await uploadPersistedImageMutation.mutateAsync({ rowToken: row.rowToken, image: staged.image })
+    const recovered = await recoverGalleryRow(() => getInventoryWorkbook({ categories: 'all' }), () => {
       assertCurrentSession(generation, sessionRole)
-      uploadedImageUrlsRef.current.set(id, result.imageUrl)
-      updateRows((current) => current.map((candidate) => candidate.id === id ? { ...candidate, imageUrl: result.imageUrl } : candidate))
-      URL.revokeObjectURL(staged.previewUrl)
-      stagedRef.current.delete(id)
+      const row = rowsRef.current.find((candidate) => candidate.id === rowId)
+      const currentSession = sessionRef.current
+      if (!row || !currentSession) throw new Error('This product is no longer available. Reload before trying again.')
+      return { session: currentSession, row }
+    }, intent)
+    setSession(recovered.session)
+    updateRows((current) => current.map((candidate) => candidate.id === rowId ? recovered.row : candidate))
+    if (intent) setGalleryConflictIntents((current) => new Map(current).set(rowId, intent))
+    toast.info('Latest gallery loaded. Your unsaved inventory edits are retained. Review the gallery before retrying.')
+    refreshGalleryCells()
+  }, [assertCurrentSession, refreshGalleryCells, setSession, updateRows])
+
+  const runGalleryMutation = useCallback(async (rowId: string, mutation: GalleryMutationPayload) => {
+    const row = rowsRef.current.find((candidate) => candidate.id === rowId)
+    if (!row || busyRef.current || !acquireGalleryRow(rowId)) return
+    const generation = sessionGenerationRef.current
+    const sessionRole = roleRef.current
+    try {
+      if (row.kind === 'draft') {
+        applyDraftGalleryMutation(rowId, mutation)
+        return
+      }
+      if (!row.rowToken) return
+      const result = await galleryMutation.mutateAsync({
+        rowToken: row.rowToken,
+        expectedRevision: getRowGallery(row)?.revision ?? 0,
+        mutation,
+      })
+      assertCurrentSession(generation, sessionRole)
+      applyGalleryResult(rowId, result)
+      setGalleryConflictIntents((current) => { const next = new Map(current); next.delete(rowId); return next })
+    } catch (error) {
+      if (sessionGenerationRef.current === generation && useAuthStore.getState().role === sessionRole) {
+        if (isAxiosError(error) && error.response?.data?.code === 'GALLERY_REVISION_CONFLICT') {
+          await recoverGalleryConflict(rowId, mutation).catch((failure) => toast.error(getErrorMessage(failure, { context: 'load' })))
+        } else toast.error(getErrorMessage(error, { context: 'update' }))
+      }
+    } finally {
+      releaseGalleryRow(rowId, generation)
+      refreshGalleryCells()
     }
-  }, [assertCurrentSession, updateRows, uploadPersistedImageMutation])
+  }, [acquireGalleryRow, applyDraftGalleryMutation, applyGalleryResult, assertCurrentSession, galleryMutation, recoverGalleryConflict, refreshGalleryCells, releaseGalleryRow])
+
+  const uploadGalleryEntries = useCallback(async (rowId: string, entries: readonly PendingGalleryFile[]) => {
+    if (!acquireGalleryRow(rowId)) return
+    const generation = sessionGenerationRef.current
+    const sessionRole = roleRef.current
+    try { for (const entry of entries) {
+      if (sessionGenerationRef.current !== generation) return
+      updatePendingItem(rowId, entry.id, { state: 'uploading', message: undefined })
+      const row = rowsRef.current.find((candidate) => candidate.id === rowId)
+      if (!row) return
+      try {
+        if (!actorRef.current) throw new Error('Sign in before uploading images.')
+        const operation = await prepareGalleryUploadOperation(entry.file, actorRef.current, entry.operationId ?? entry.id, localStorage)
+        updatePendingItem(rowId, entry.id, { operationId: operation.id })
+        assertCurrentSession(generation, sessionRole)
+        const result = await galleryUploadMutation.mutateAsync(
+          row.kind === 'draft'
+            ? { image: entry.file, clientOperationId: operation.id }
+            : { image: entry.file, clientOperationId: operation.id, rowToken: row.rowToken, expectedRevision: getRowGallery(row)?.revision ?? 0 },
+        )
+        localStorage.removeItem(operation.key)
+        if (sessionGenerationRef.current !== generation || useAuthStore.getState().role !== sessionRole || actorRef.current !== useAuthStore.getState().user?.id || !rowsRef.current.some((candidate) => candidate.id === rowId)) {
+          void discardGalleryUpload(result.upload.uploadId).catch(() => undefined)
+          return
+        }
+        assertCurrentSession(generation, sessionRole)
+        if (row.kind === 'draft') {
+          const staged: StagedDraftImage = {
+            uploadId: result.upload.uploadId,
+            attachmentId: result.upload.attachmentId,
+            imageUrl: result.upload.imageUrl,
+            key: `s:${result.upload.uploadId}`,
+          }
+          setStagedGallery((current) => {
+            const next = new Map(current)
+            next.set(rowId, [...(next.get(rowId) ?? []), staged])
+            return next
+          })
+          removePendingItem(rowId, entry.id)
+        } else if (result.linked && result.gallery && result.rowToken && result.updatedAt) {
+          applyGalleryResult(rowId, {
+            productId: result.gallery.productId,
+            rowToken: result.rowToken,
+            updatedAt: result.updatedAt,
+            changed: true,
+            gallery: result.gallery,
+          })
+          removePendingItem(rowId, entry.id)
+        } else {
+          // Media uploaded: keep its durable reference so retry links, never re-uploads.
+          updatePendingItem(rowId, entry.id, {
+            state: 'failed',
+            uploadId: result.upload.uploadId,
+            attachmentId: result.upload.attachmentId,
+            message: result.error?.message ?? 'The image uploaded but could not be linked. Retry the link.',
+          })
+          if (result.error?.code === 'GALLERY_REVISION_CONFLICT') await recoverGalleryConflict(rowId)
+        }
+      } catch (error) {
+        if (sessionGenerationRef.current !== generation || useAuthStore.getState().role !== sessionRole) return
+        updatePendingItem(rowId, entry.id, { state: 'failed', message: getErrorMessage(error, { context: 'update' }) })
+      }
+    } } finally { releaseGalleryRow(rowId, generation) }
+  }, [acquireGalleryRow, applyGalleryResult, assertCurrentSession, galleryUploadMutation, recoverGalleryConflict, releaseGalleryRow, removePendingItem, setStagedGallery, updatePendingItem])
+
+  const addGalleryFiles = useCallback((rowId: string, files: readonly File[]) => {
+    const row = rowsRef.current.find((candidate) => candidate.id === rowId)
+    if (!row || busyRef.current || galleryBusyRef.current.has(rowId)) return
+    const pending = pendingGalleryRef.current.get(rowId) ?? []
+    const existingCount = row.kind === 'draft' ? stagedGalleryRef.current.get(rowId)?.length ?? 0 : getRowGalleryImages(row).length
+    let capacity = Math.max(0, MAX_GALLERY_IMAGES - existingCount - pending.length)
+    const created: PendingGalleryFile[] = []
+    for (const file of files) {
+      const error = galleryFileError(file)
+      if (error || capacity <= 0) {
+        toast.error(error ?? `A product can have at most ${MAX_GALLERY_IMAGES} images, including pending files.`)
+        continue
+      }
+      capacity -= 1
+      created.push({
+        id: crypto.randomUUID(),
+        file,
+        previewUrl: URL.createObjectURL(file),
+        state: 'queued',
+      })
+    }
+    setPendingGallery((current) => {
+      const next = new Map(current)
+      next.set(rowId, [...(next.get(rowId) ?? []), ...created])
+      return next
+    })
+    void uploadGalleryEntries(rowId, created.filter((entry) => entry.state === 'queued'))
+  }, [setPendingGallery, uploadGalleryEntries])
+
+  const retryPendingGallery = useCallback(async (rowId: string, itemId: string) => {
+    const row = rowsRef.current.find((candidate) => candidate.id === rowId)
+    const item = (pendingGalleryRef.current.get(rowId) ?? []).find((candidate) => candidate.id === itemId)
+    if (!row || !item || busyRef.current || galleryBusyRef.current.has(rowId)) return
+    if (item.uploadId && row.kind === 'persisted') {
+      if (!acquireGalleryRow(rowId)) return
+      const generation = sessionGenerationRef.current
+      const sessionRole = roleRef.current
+      try {
+        const result = await galleryLinkMutation.mutateAsync({
+          rowToken: row.rowToken ?? '',
+          expectedRevision: getRowGallery(row)?.revision ?? 0,
+          uploadIds: [item.uploadId],
+        })
+        assertCurrentSession(generation, sessionRole)
+        applyGalleryResult(rowId, result)
+        removePendingItem(rowId, itemId)
+      } catch (error) {
+        if (sessionGenerationRef.current === generation && useAuthStore.getState().role === sessionRole) {
+          updatePendingItem(rowId, itemId, { state: 'failed', message: getErrorMessage(error, { context: 'update' }) })
+          if (isAxiosError(error) && error.response?.data?.code === 'GALLERY_REVISION_CONFLICT') await recoverGalleryConflict(rowId).catch((failure) => toast.error(getErrorMessage(failure, { context: 'load' })))
+        }
+      } finally { releaseGalleryRow(rowId, generation) }
+      return
+    }
+    updatePendingItem(rowId, itemId, { state: 'queued', message: undefined })
+    await uploadGalleryEntries(rowId, [{ ...item, state: 'queued' }])
+  }, [acquireGalleryRow, applyGalleryResult, assertCurrentSession, galleryLinkMutation, recoverGalleryConflict, releaseGalleryRow, removePendingItem, updatePendingItem, uploadGalleryEntries])
+
+  const removePendingGallery = useCallback((rowId: string, itemId: string) => {
+    if (galleryBusyRef.current.has(rowId)) return
+    const item = (pendingGalleryRef.current.get(rowId) ?? []).find((candidate) => candidate.id === itemId)
+    if (item) void discardGalleryUpload(item.uploadId ?? item.operationId ?? item.id).catch(() => undefined)
+    removePendingItem(rowId, itemId)
+  }, [removePendingItem])
+
+  const retrySelectedGallerySync = useCallback(async () => {
+    const rowId = gallerySelection?.rowId
+    const row = rowId ? rowsRef.current.find((candidate) => candidate.id === rowId) : undefined
+    if (!row?.rowToken || !acquireGalleryRow(row.id)) return
+    const generation = sessionGenerationRef.current
+    const sessionRole = roleRef.current
+    try {
+      const result = await gallerySyncMutation.mutateAsync(row.rowToken)
+      assertCurrentSession(generation, sessionRole)
+      applyGalleryResult(row.id, result)
+    } catch (error) {
+      if (sessionGenerationRef.current === generation && useAuthStore.getState().role === sessionRole) {
+        toast.error(getErrorMessage(error, { context: 'update' }))
+      }
+    } finally { releaseGalleryRow(row.id, generation) }
+  }, [acquireGalleryRow, applyGalleryResult, assertCurrentSession, gallerySelection?.rowId, gallerySyncMutation, releaseGalleryRow])
 
   const saveDelta = useCallback(async (mode: 'manual' | 'autosave') => {
     const generation = sessionGenerationRef.current
@@ -358,9 +656,8 @@ export function InventoryGridPage() {
     const currentSession = sessionRef.current
     if (!currentSession || !query.data || conflict && mode === 'autosave') return null
     if (validationErrorsRef.current.size > 0) throw new Error('Fix the highlighted validation errors before saving.')
-    if (mode === 'autosave' && (stagedRef.current.size > 0 || imageTarget)) return null
-    const rowsForSave = rowsRef.current.map((row) => uploadedImageUrlsRef.current.has(row.id) ? { ...row, imageUrl: uploadedImageUrlsRef.current.get(row.id) } : row)
-    const changes = buildDirtyChanges(rowsForSave, currentSession)
+    if (mode === 'autosave' && (hasStagedImages || gallerySelection || galleryBusyRef.current.size > 0)) return null
+    const changes = buildDirtyChanges(rowsRef.current, currentSession)
     if (changes.length === 0) return null
     if (changes.length > MAX_CHANGED_ROWS) throw new Error(`Save contains ${changes.length} changed rows. Save up to ${MAX_CHANGED_ROWS} rows at a time; no rows were dropped.`)
     const result = await saveMutation.mutateAsync({ workbookId: query.data.workbook.id, workbookGeneratedAt: query.data.metadata.generatedAt, clientMutationId: `inventory-${Date.now()}-${Math.random().toString(36).slice(2)}`, saveMode: mode, changes })
@@ -369,17 +666,22 @@ export function InventoryGridPage() {
     setSession(reconciled.session)
     setRows((current) => current.map((row) => {
       const base = reconciled.session.baseline.get(row.id)
-      if (base && reconciled.acknowledgedIds.has(row.id)) return { ...row, rowToken: base.rowToken, baseUpdatedAt: base.baseUpdatedAt, updatedAt: base.baseUpdatedAt, error: undefined }
+      if (base && reconciled.acknowledgedIds.has(row.id)) {
+        const saved = result.rows.find((item) => getSessionRowId(item.sheetId, item.rowIndex) === row.id)
+        return { ...row, ...(saved?.gallery ? { gallery: saved.gallery, imageUrl: saved.imageUrl ?? null } : {}), rowToken: base.rowToken, baseUpdatedAt: base.baseUpdatedAt, updatedAt: base.baseUpdatedAt, error: undefined }
+      }
       const failed = result.rows.find((item) => getSessionRowId(item.sheetId, item.rowIndex) === row.id && (item.status === 'failed' || item.status === 'conflict'))
       return failed ? { ...row, error: failed.message ?? failed.code ?? failed.status } : row
     }))
-      for (const id of reconciled.acknowledgedIds) uploadedImageUrlsRef.current.delete(id)
+      for (const id of reconciled.acknowledgedIds) {
+        historyRef.current = { undo: historyRef.current.undo.filter((entry) => entry.rowId !== id), redo: historyRef.current.redo.filter((entry) => entry.rowId !== id) }
+      }
       historyRef.current = { undo: historyRef.current.undo.filter((entry) => !reconciled.acknowledgedIds.has(entry.rowId)), redo: historyRef.current.redo.filter((entry) => !reconciled.acknowledgedIds.has(entry.rowId)) }
       setConflict(result.summary.conflictedRows > 0)
       setSaveResult(result)
       setSaveError(result.summary.failedRows || result.summary.conflictedRows ? 'Some rows need attention. Failed and conflicted edits remain in the grid.' : null)
       return result
-  }, [assertCurrentSession, conflict, imageTarget, query.data, saveMutation, setRows, setSession])
+  }, [assertCurrentSession, conflict, gallerySelection, hasStagedImages, query.data, saveMutation, setRows, setSession])
 
   const saveDrafts = useCallback(async () => {
     if (!sessionRef.current) return
@@ -403,9 +705,24 @@ export function InventoryGridPage() {
         continue
       }
       try {
-        await createMutation.mutateAsync({ category: row.categoryId, body: bodyResult.body as CreateInventoryGridProductBody })
+        if ((pendingGalleryRef.current.get(row.id)?.length ?? 0) > 0 || galleryBusyRef.current.has(row.id)) throw new Error('Finish or remove this draft’s pending images before creating the product.')
+        await createMutation.mutateAsync({
+          category: row.categoryId,
+          body: {
+            ...(bodyResult.body as CreateInventoryGridProductBody),
+            clientMutationId: row.id,
+            ...(stagedGalleryRef.current.get(row.id)?.length
+              ? { stagedUploadIds: (stagedGalleryRef.current.get(row.id) ?? []).map((image) => image.uploadId) }
+              : {}),
+          },
+        })
         assertCurrentSession(generation, sessionRole)
         results.push({ id: row.id, message: 'Created', ok: true })
+        setStagedGallery((current) => {
+          const next = new Map(current)
+          next.delete(row.id)
+          return next
+        })
         setDraftStates((current) => new Map(current).set(row.id, 'created'))
         historyRef.current = { undo: historyRef.current.undo.filter((entry) => entry.rowId !== row.id), redo: historyRef.current.redo.filter((entry) => entry.rowId !== row.id) }
       } catch (error) {
@@ -418,26 +735,27 @@ export function InventoryGridPage() {
     }
     setDraftResults(results)
     return results
-  }, [assertCurrentSession, createMutation, draftStates, updateRows])
+  }, [assertCurrentSession, createMutation, draftStates, setStagedGallery, updateRows])
 
-  const reloadCleanSession = useCallback(async () => {
+  const reloadCleanSession = useCallback(async (discard = false) => {
+    const assertReloadSafe = () => assertGalleryReloadSafe(pendingGalleryRef.current, galleryBusyRef.current.size, discard)
+    assertReloadSafe()
     const generation = sessionGenerationRef.current
     const latest = await getInventoryWorkbook({ categories: 'all' })
     assertCurrentSession(generation, role)
-    for (const staged of stagedRef.current.values()) URL.revokeObjectURL(staged.previewUrl)
-    stagedRef.current.clear()
-    uploadedImageUrlsRef.current.clear()
+    assertReloadSafe()
+    clearGalleryWork()
     queryClient.setQueryData(inventoryWorkbookQueryKeys.workbook(role), latest)
     initializeSession(latest)
     setNeedsRefresh(false)
     setRefreshError(null)
-    setImageTarget(null)
+    setGallerySelection(null)
     setArchiveTarget(null)
     setCategoryDialogOpen(false)
     setColumnPickerOpen(false)
     setManageColumnsOpen(false)
     setIsEditing(false)
-  }, [assertCurrentSession, initializeSession, queryClient, role])
+  }, [assertCurrentSession, clearGalleryWork, initializeSession, queryClient, role])
 
   const handleSave = useCallback(async () => {
     if (busyRef.current) return
@@ -456,11 +774,15 @@ export function InventoryGridPage() {
         setSaveError('Fix the highlighted validation errors before saving.')
         return
       }
-      await uploadStagedImages()
+      if (galleryBusyRef.current.size || [...pendingGalleryRef.current.values()].flat().some((item) => item.state === 'queued' || item.state === 'uploading')) {
+        setSaveError('Wait for queued image work to finish before saving. Your inventory edits are retained.')
+        return
+      }
       const result = await saveDelta('manual')
       const drafts = await saveDrafts()
       const unresolved = drafts?.some((item) => !item.ok) ?? false
-      if (!unresolved && stagedRef.current.size === 0 && (!result || (result.summary.failedRows === 0 && result.summary.conflictedRows === 0))) {
+      const hasUnlinkedGalleryWork = hasPendingGalleryWork(pendingGalleryRef.current) || galleryBusyRef.current.size > 0
+      if (!unresolved && !hasUnlinkedGalleryWork && (!result || (result.summary.failedRows === 0 && result.summary.conflictedRows === 0))) {
         await reloadCleanSession()
         setSaveResult(result)
       }
@@ -470,17 +792,17 @@ export function InventoryGridPage() {
       committingEditorRef.current = false
       setBusy(false)
     }
-  }, [assertCurrentSession, reloadCleanSession, saveDelta, saveDrafts, setBusy, uploadStagedImages])
+  }, [assertCurrentSession, reloadCleanSession, saveDelta, saveDrafts, setBusy])
 
   useEffect(() => {
-    if (!autosaveEnabled || isSaving || isEditing || dirtyChanges.length === 0 || hasStagedImages || conflict || imageTarget || validationErrors.size > 0) return
+    if (!autosaveEnabled || isSaving || isEditing || dirtyChanges.length === 0 || hasStagedImages || conflict || gallerySelection || validationErrors.size > 0) return
     const timer = window.setTimeout(() => {
       if (busyRef.current || validationErrorsRef.current.size > 0) return
       setBusy(true)
       void saveDelta('autosave').catch((error) => setSaveError(getErrorMessage(error, { context: 'update' }))).finally(() => setBusy(false))
     }, AUTOSAVE_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-  }, [autosaveEnabled, conflict, dirtyChanges.length, hasStagedImages, imageTarget, isEditing, isSaving, saveDelta, setBusy, validationErrors.size])
+  }, [autosaveEnabled, conflict, dirtyChanges.length, gallerySelection, hasStagedImages, isEditing, isSaving, saveDelta, setBusy, validationErrors.size])
 
   const handleArchive = useCallback(async () => {
     const target = rowsRef.current.find((row) => row.id === archiveTarget?.id)
@@ -583,25 +905,53 @@ export function InventoryGridPage() {
     finally { setBusy(false) }
   }
 
-  const handleImageClick = useCallback((row: InventoryGridRow, column: string) => {
-    if (!activeSheet || busyRef.current) return
-    const columnIndex = activeSheet.columns.find((candidate) => candidate.key === column)?.columnIndex ?? 0
-    if (row.kind === 'draft') {
-      setImageTarget({ kind: 'draft', sheetId: row.sheetId, rowIndex: row.rowIndex, columnIndex })
-      return
-    }
-    setImageTarget({ kind: 'persisted', sheetId: row.sheetId, rowIndex: row.rowIndex, columnIndex, rowToken: row.rowToken ?? '', imageUrl: typeof row[column] === 'string' ? row[column] as string : '' })
-  }, [activeSheet])
-  const getImagePreviewUrl = useCallback((row: InventoryGridRow) => stagedRef.current.get(row.id)?.previewUrl, [])
+  const handleGalleryClick = useCallback((row: InventoryGridRow, imageKey?: string) => {
+    if (busyRef.current || isSaving) return
+    setGallerySelection({ rowId: row.id, ...(imageKey ? { imageKey } : {}) })
+  }, [isSaving])
+  const selectedGalleryRow = gallerySelection ? rows.find((row) => row.id === gallerySelection.rowId) ?? null : null
+  const selectedGalleryImages = useMemo(() => selectedGalleryRow ? getGalleryItems(selectedGalleryRow) : [], [getGalleryItems, selectedGalleryRow])
+  const selectedGalleryPending = gallerySelection ? pendingGallery.get(gallerySelection.rowId) ?? [] : []
+  const selectedGalleryState = selectedGalleryRow ? getRowGallery(selectedGalleryRow) : null
+  const selectedGalleryConflict = selectedGalleryRow ? galleryConflictIntents.get(selectedGalleryRow.id) : undefined
+  const canReapplySelectedGalleryIntent = Boolean(selectedGalleryConflict && canReapplyGalleryIntent(selectedGalleryConflict, selectedGalleryImages))
+  const isGalleryRowBusy = useCallback((row: InventoryGridRow) => galleryBusyRows.has(row.id), [galleryBusyRows])
+  const galleryCanEdit = selectedGalleryRow !== null && !isSaving && !galleryBusyRows.has(selectedGalleryRow.id) && (selectedGalleryRow.kind === 'draft' || draftStates.get(selectedGalleryRow.id) !== 'created')
+  const moveSelectedGalleryImage = useCallback((key: string, direction: -1 | 1) => {
+    if (!gallerySelection) return
+    const keys = moveGalleryImageKeys(selectedGalleryImages, key, direction)
+    if (keys) void runGalleryMutation(gallerySelection.rowId, { action: 'REORDER', keys })
+  }, [gallerySelection, runGalleryMutation, selectedGalleryImages])
+  const makeSelectedGalleryMain = useCallback((key: string) => {
+    if (!gallerySelection) return
+    const keys = makeGalleryImageMainKeys(selectedGalleryImages, key)
+    if (keys) void runGalleryMutation(gallerySelection.rowId, { action: 'REORDER', keys })
+  }, [gallerySelection, runGalleryMutation, selectedGalleryImages])
+  const removeSelectedGalleryImage = useCallback((key: string) => {
+    if (gallerySelection) void runGalleryMutation(gallerySelection.rowId, { action: 'REMOVE', key })
+  }, [gallerySelection, runGalleryMutation])
+  const clearSelectedGallery = useCallback(() => {
+    if (gallerySelection) void runGalleryMutation(gallerySelection.rowId, { action: 'CLEAR' })
+  }, [gallerySelection, runGalleryMutation])
   const isRowEditable = useCallback((row: InventoryGridRow) => !isSaving && (row.kind === 'persisted' || draftStates.get(row.id) !== 'created'), [draftStates, isSaving])
   const discardDraft = useCallback((draft: InventoryGridRow) => {
-    if (busyRef.current || draft.kind !== 'draft' || draftStates.get(draft.id) === 'created') return
+    if (busyRef.current || galleryBusyRef.current.has(draft.id) || draft.kind !== 'draft' || draftStates.get(draft.id) === 'created') return
+    for (const image of stagedGalleryRef.current.get(draft.id) ?? []) {
+      void discardGalleryUpload(image.uploadId).catch(() => undefined)
+    }
+    for (const item of pendingGalleryRef.current.get(draft.id) ?? []) {
+      URL.revokeObjectURL(item.previewUrl)
+      void discardGalleryUpload(item.uploadId ?? item.operationId ?? item.id).catch(() => undefined)
+    }
+    setStagedGallery((current) => { const next = new Map(current); next.delete(draft.id); return next })
+    setPendingGallery((current) => { const next = new Map(current); next.delete(draft.id); return next })
+    if (gallerySelection?.rowId === draft.id) setGallerySelection(null)
     updateRows((current) => current.filter((row) => row.id !== draft.id))
     setDraftStates((current) => { const next = new Map(current); next.delete(draft.id); return next })
     setValidationErrors((current) => new Map([...current].filter(([key]) => !key.startsWith(`${draft.id}:`))))
     setDraftResults((current) => current.filter((result) => result.id !== draft.id))
     historyRef.current = { undo: historyRef.current.undo.filter((entry) => entry.rowId !== draft.id), redo: historyRef.current.redo.filter((entry) => entry.rowId !== draft.id) }
-  }, [draftStates, setValidationErrors, updateRows])
+  }, [draftStates, gallerySelection?.rowId, setPendingGallery, setStagedGallery, setValidationErrors, updateRows])
   const selectSheet = (sheetId: string) => {
     gridApiRef.current?.stopEditing()
     gridApiRef.current?.deselectAll()
@@ -610,14 +960,14 @@ export function InventoryGridPage() {
   }
 
   useEffect(() => {
-    if ((imageTarget || archiveTarget || categoryDialogOpen || columnPickerOpen || manageColumnsOpen) && document.fullscreenElement) {
+    if ((gallerySelection || archiveTarget || categoryDialogOpen || columnPickerOpen || manageColumnsOpen) && document.fullscreenElement) {
       void document.exitFullscreen().catch(() => setFullscreenError('Exit fullscreen to use the editing dialog.'))
     }
-  }, [archiveTarget, categoryDialogOpen, columnPickerOpen, imageTarget, manageColumnsOpen])
+  }, [archiveTarget, categoryDialogOpen, columnPickerOpen, gallerySelection, manageColumnsOpen])
 
   if (query.isLoading) return <section className="space-y-6"><PageHeader title="Inventory Grid" subtitle="Edit inventory values, then save validated changes." /><LoadingState /></section>
   if (query.isError) return <section className="space-y-6"><PageHeader title="Inventory Grid" subtitle="Edit inventory values, then save validated changes." /><ErrorState error={query.error} retrying={query.isFetching} onRetry={() => void query.refetch()} /></section>
-  if (!session || roleRef.current !== role) return <LoadingState />
+  if (!session || roleRef.current !== role || actorRef.current !== actorId) return <LoadingState />
   const statusText = isSaving ? 'Saving' : conflict ? 'Conflict' : saveError ? 'Save failed' : hasLocalWork ? 'Unsaved' : workbookNeedsRefresh ? 'Out of date' : 'Saved'
   const saveLabel = isSaving ? 'Saving...' : hasLocalWork ? `Save${dirtyChanges.length ? ` ${dirtyChanges.length} row${dirtyChanges.length === 1 ? '' : 's'}` : ''}` : 'Saved'
 
@@ -647,12 +997,40 @@ export function InventoryGridPage() {
     <ConfirmDialog open={refreshConfirmOpen} onOpenChange={setRefreshConfirmOpen} title="Reload the latest workbook?" description="This discards unsaved cell edits, staged image replacements, and draft products. Nothing will be saved first." variant="warning" confirmLabel="Discard and reload" isLoading={isSaving || query.isFetching} onConfirm={async () => {
       if (busyRef.current) return
       setBusy(true)
-      try { await reloadCleanSession(); setRefreshConfirmOpen(false) }
+      try { await reloadCleanSession(true); setRefreshConfirmOpen(false) }
       catch (error) { setRefreshError(getErrorMessage(error, { context: 'load' })); throw error }
       finally { setBusy(false) }
     }} />
+    <ConfirmDialog open={galleryConflictConfirm} onOpenChange={setGalleryConflictConfirm} title="Apply your gallery change to the latest images?" description={`The latest gallery contains ${selectedGalleryImages.length} images. Review them first. This applies your retained ${selectedGalleryConflict?.action.toLowerCase() ?? ''} request; it never deletes Media Library files.`} variant="warning" confirmLabel="Apply reviewed change" onConfirm={async () => {
+      if (selectedGalleryRow && selectedGalleryConflict && canReapplySelectedGalleryIntent) await runGalleryMutation(selectedGalleryRow.id, selectedGalleryConflict)
+      setGalleryConflictConfirm(false)
+    }} />
     <Dialog open={Boolean(archiveTarget)} onOpenChange={(open) => !open && setArchiveTarget(null)}><DialogContent><DialogHeader><DialogTitle>Archive this product?</DialogTitle><DialogDescription>{archiveTarget ? `${archiveTarget.name || archiveTarget.sku || 'This product'} will no longer appear in the workbook. Stock and audit history remain available.` : ''}</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void handleArchive() }}>{saveError ? <p role="alert" className="text-sm text-red-700">{saveError}</p> : null}<DialogFormActions isSubmitting={archiveMutation.isPending} submitLabel="Archive product" submittingLabel="Archiving..." onCancel={() => setArchiveTarget(null)} /></form></DialogContent></Dialog>
-    <ImageUrlEditorDialog target={imageTarget} onStage={stageImage} onClose={() => setImageTarget(null)} />
+    <ProductGalleryDialog
+      open={Boolean(selectedGalleryRow)}
+      onOpenChange={(open) => { if (!open) setGallerySelection(null) }}
+      productName={String(selectedGalleryRow?.name ?? '')}
+      productSku={String(selectedGalleryRow?.sku ?? '')}
+      images={selectedGalleryImages}
+      initialImageKey={gallerySelection?.imageKey}
+      pending={selectedGalleryPending}
+      syncStatus={selectedGalleryState?.syncStatus}
+      syncError={selectedGalleryState?.syncError}
+      hydrationStatus={selectedGalleryState?.hydrationStatus}
+      canEdit={galleryCanEdit}
+      busy={Boolean(selectedGalleryRow && galleryBusyRows.has(selectedGalleryRow.id))}
+      onAddFiles={(files) => { if (selectedGalleryRow) addGalleryFiles(selectedGalleryRow.id, files) }}
+      onRetryPending={(itemId) => { if (selectedGalleryRow) void retryPendingGallery(selectedGalleryRow.id, itemId) }}
+      onRemovePending={(itemId) => { if (selectedGalleryRow) removePendingGallery(selectedGalleryRow.id, itemId) }}
+      onMove={moveSelectedGalleryImage}
+      onMakeMain={makeSelectedGalleryMain}
+      onRemove={removeSelectedGalleryImage}
+      onClear={clearSelectedGallery}
+      onRetrySync={() => void retrySelectedGallerySync()}
+      conflictIntent={selectedGalleryConflict}
+      onRetryConflict={canReapplySelectedGalleryIntent ? () => setGalleryConflictConfirm(true) : undefined}
+      onDismissConflict={() => { if (selectedGalleryRow) setGalleryConflictIntents((current) => { const next = new Map(current); next.delete(selectedGalleryRow.id); return next }) }}
+    />
 
     {role === 'ADMIN' ? <Dialog open={columnPickerOpen} onOpenChange={setColumnPickerOpen}><DialogContent><DialogHeader><DialogTitle>Add shared fields</DialogTitle><DialogDescription>Choose optional Product fields made available to every Inventory Workbook user. Personal column layouts stay on each browser.</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void saveColumns() }}><fieldset className="grid max-h-[55dvh] grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2" disabled={updateSettingsMutation.isPending}>{OPTIONAL_COLUMNS.map((column) => <label key={column.key} className="flex min-h-11 items-center gap-2 rounded-lg border border-border bg-background px-3 text-sm"><input type="checkbox" checked={selectedColumns.includes(column.key)} onChange={(event) => setSelectedColumns((current) => event.target.checked ? [...current, column.key] : current.filter((key) => key !== column.key))} />{column.label}</label>)}</fieldset><DialogFormActions isSubmitting={updateSettingsMutation.isPending} submitLabel="Save shared fields" submittingLabel="Saving..." onCancel={() => setColumnPickerOpen(false)} /></form></DialogContent></Dialog> : null}
     {role === 'ADMIN' ? <Dialog open={categoryDialogOpen} onOpenChange={setCategoryDialogOpen}><DialogContent><DialogHeader><DialogTitle>Create category</DialogTitle><DialogDescription>Add a local category and refresh the workbook to create its sheet.</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={createCategory}><FormField htmlFor="inventory-category-name" label="Category name"><Input id="inventory-category-name" disabled={isSaving} value={categoryName} onChange={(event) => setCategoryName(event.target.value)} /></FormField><FormField htmlFor="inventory-category-description" label="Description" hint="Optional"><Input id="inventory-category-description" disabled={isSaving} value={categoryDescription} onChange={(event) => setCategoryDescription(event.target.value)} /></FormField>{saveError ? <p role="alert" className="text-sm text-red-700">{saveError}</p> : null}<DialogFormActions isSubmitting={createCategoryMutation.isPending} submitLabel="Create category" submittingLabel="Creating..." onCancel={() => setCategoryDialogOpen(false)} /></form></DialogContent></Dialog> : null}
@@ -671,7 +1049,7 @@ export function InventoryGridPage() {
         document.getElementById(`inventory-category-${nextSheet.sheetId}`)?.focus()
       }}>{sheet.categoryName} <span>{count}{dirty ? ' ·' : ''}</span></button> })}</div>
       <div id="inventory-grid-panel" role="tabpanel" aria-labelledby={`inventory-category-${activeSheet.sheetId}`} className={cn('inventory-grid-host', isSaving && 'is-busy')} inert={isSaving}>
-        <InventoryDataGrid onDiscardDraft={discardDraft} onEditingChanged={setIsEditing} rows={activeRows} pinnedDraftIds={activePinnedDraftIds} sheet={activeSheet} role={role} columnLayout={columnLayout} onColumnLayoutChange={handleColumnLayoutChange} isBusy={isSaving} onGridReady={handleGridReady} onSelectionChanged={handleSelectionChanged} onCellEditRequest={handleEdit} getImagePreviewUrl={getImagePreviewUrl} isRowEditable={isRowEditable} onImageClick={handleImageClick} focusDraftId={draftFocusId} onDraftFocused={handleDraftFocused} />
+        <InventoryDataGrid onDiscardDraft={discardDraft} onEditingChanged={setIsEditing} rows={activeRows} pinnedDraftIds={activePinnedDraftIds} sheet={activeSheet} role={role} columnLayout={columnLayout} onColumnLayoutChange={handleColumnLayoutChange} isBusy={isSaving} onGridReady={handleGridReady} onSelectionChanged={handleSelectionChanged} onCellEditRequest={handleEdit} getGalleryItems={getGalleryItems} isGalleryBusy={isGalleryRowBusy} isRowEditable={isRowEditable} onGalleryClick={handleGalleryClick} focusDraftId={draftFocusId} onDraftFocused={handleDraftFocused} />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-slate-50 px-4 py-2 text-xs text-text-secondary"><span>{activeRows.length} rows in {activeSheet.categoryName}</span></div>
     </div> : <div className="rounded-xl border border-border bg-surface p-10 text-center"><h2 className="font-semibold">No inventory categories</h2><p className="mt-1 text-sm text-text-secondary">An Admin can create a category to start adding products.</p></div>}

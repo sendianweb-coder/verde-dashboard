@@ -16,6 +16,7 @@ import {
   updateProductCosting,
   type GetProductsParams,
   updateProduct,
+  verifyProductGallery,
 } from '@/api/products.api'
 import { invalidateProductAndWorkbookCaches } from '@/lib/queryInvalidation'
 import type {
@@ -104,6 +105,17 @@ export function useCreateProduct() {
   return useMutation({
     mutationFn: (payload: CreateProductPayload) => createProduct(payload),
     onSuccess: () => {
+      void invalidateProductAndWorkbookCaches(queryClient)
+    },
+  })
+}
+
+export function useVerifyProductGallery() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, expectedUpdatedAt }: { id: string; expectedUpdatedAt: string }) => verifyProductGallery(id, expectedUpdatedAt),
+    onSuccess: (product, variables) => {
+      queryClient.setQueryData(productsQueryKeys.detail(variables.id), product)
       void invalidateProductAndWorkbookCaches(queryClient)
     },
   })

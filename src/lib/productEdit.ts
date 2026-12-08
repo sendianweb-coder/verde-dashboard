@@ -1,6 +1,29 @@
 import type { Product, UpdateProductPayload } from '../types/product'
 import type { UpdateProductFormValues } from './validators'
 
+export const productEditSections = [
+  { id: 'general', label: 'General', description: 'Product identity and descriptions customers see.' },
+  { id: 'images', label: 'Images', description: 'Build the gallery. The first image is the cover.' },
+  { id: 'specifications', label: 'Specifications', description: 'Plant details, dimensions and shipping measurements.' },
+  { id: 'pricing', label: 'Pricing & inventory', description: 'Catalog prices and stock policy. Quantities and costing are managed separately.' },
+  { id: 'catalog', label: 'Catalog & publishing', description: 'Control how this product appears in the catalog.' },
+  { id: 'advanced', label: 'Advanced', description: 'Edit structured attributes and metadata with care.' },
+] as const
+export type ProductEditSection = typeof productEditSections[number]['id']
+
+export function getProductEditSection(field: string): ProductEditSection {
+  if (field === 'imageUrl' || field === 'images') return 'images'
+  if (['regularPrice', 'salePrice', 'lowStockAmount', 'backordersAllowed'].includes(field)) return 'pricing'
+  if (['latinName', 'potSize', 'height', 'unitOfMeasure', 'shape', 'origin', 'colorType', 'potType', 'weightKg', 'lengthCm', 'widthCm', 'heightCm'].includes(field)) return 'specifications'
+  if (['published', 'featured', 'catalogVisibility', 'tags', 'brand', 'position', 'allowReviews', 'purchaseNote', 'shippingClass'].includes(field)) return 'catalog'
+  if (field === 'attributesJson' || field === 'metaJson') return 'advanced'
+  return 'general'
+}
+
+export function getFirstInvalidProductField(fields: string[]) {
+  return productEditSections.flatMap((section) => fields.filter((field) => getProductEditSection(field) === section.id))[0]
+}
+
 const imageSizeLimit = 5 * 1024 * 1024
 const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
 const imageExtensions = /\.(jpe?g|png|webp)$/i

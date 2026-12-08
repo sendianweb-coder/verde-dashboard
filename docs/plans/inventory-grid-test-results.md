@@ -61,7 +61,15 @@ Review fixes included fresh refs during asynchronous edits/saves, dialog guards,
 - Header dragging, popover keyboard interaction and actual browser-storage persistence still require browser smoke verification; no authenticated browser test was executed for this change.
 - Added the v1-to-v2 one-time migration regression checks: grouped defaults, legacy saved-layout migration, post-migration rearrangement persistence, missing optional fields, Store Keeper cost filtering, corrupt legacy storage, and unavailable storage safety.
 
-## Scope and limitations
+## Product gallery final P1 follow-up (`feat/inventory-product-gallery`)
+
+- Reproduced external reorder corruption through actual recovery → dirty-delta → acknowledgement helpers and the page's token-application path: A moved from server row 1 to row 2, and B's next save incorrectly received `saved-token-a`. The regression now passes: original session coordinates/sheet metadata remain stable, A uses the refreshed scalar old value and is clean after acknowledgement, and B retains its own token and original price. A category move requires reload.
+- Reproduced imported-main-image loss through actual mocked `runImportJob` → WordPress sync → first append: before correction the outbound gallery contained only the new attachment. The regression now retains imported image 1 first and appends image 2, asserts canonical creation before the import transaction commits, and checks rollback on canonical persistence failure. URL-only/mapped images, failed-image/disabled-sync creation, scalar legacy create, unlinked initialization revision/CAS behavior, linked UNKNOWN hydration and existing CSV scenarios also pass; no live media calls are made.
+- Final rerun: frontend `npm run test:inventory-grid`, `npm run lint`, `npm run build`; backend `npm run test:gallery` (**32 mocked service/orchestration scenarios**, plus real local Sharp decode/payload/loopback multipart checks), `npx tsc --noEmit`, `npm run build`; both repositories `git diff --check` — passed. Existing DataTable warning and Node/chunk-size build warnings remain.
+- No commits, pushes, new dependencies, deployments, live database/migration or real WordPress calls. Real MySQL migration/lock verification, production WordPress/Sharp integration, browser/keyboard QA, bulk gallery hydration, staged/UNKNOWN reference retention/reconciliation and a single outbound process remain release gates. The new orchestration tests do not provide real-engine or browser sign-off.
+- Canonical gallery plan and full operational gates: `docs/plans/2026-12-07-inventory-product-gallery-plan.md`.
+
+## Scope and limitations (original AG Grid migration)
 
 - No real API, database, production, or WordPress environment was used in browser QA. Backend source was not edited. No commit, push, or deployment was performed.
 - Community scope intentionally excludes range clipboard, rectangular selection, fill handle, formulas, workbook formatting/merges, export, and spreadsheet zoom/statistics affordances. Native text-editor copy/paste remains available.

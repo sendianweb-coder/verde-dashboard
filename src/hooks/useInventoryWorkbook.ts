@@ -5,19 +5,22 @@ import {
   archiveInventoryWorkbookRow,
   createInventoryGridProduct,
   getInventoryWorkbook,
+  linkGalleryUploads,
+  mutateProductGallery,
+  retryGallerySync,
   saveInventoryWorkbook,
   saveInventoryWorkbookChanges,
-  uploadInventoryGridProductImage,
+  uploadGalleryImage,
   uploadStagedInventoryImage,
-  uploadInventoryWorkbookImage,
 } from '@/api/inventoryWorkbook.api'
 import { categoriesQueryKeys } from '@/hooks/useCategories'
 import { invalidateProductAndWorkbookCaches } from '@/lib/queryInvalidation'
 import type {
   ArchiveInventoryWorkbookRowPayload,
   CreateInventoryGridProductPayload,
-  InventoryWorkbookImageUploadPayload,
-  UploadInventoryGridProductImagePayload,
+  GalleryLinkPayload,
+  GalleryMutationRequest,
+  GalleryUploadPayload,
   UploadStagedInventoryImagePayload,
 } from '@/types/inventoryWorkbook'
 import type { CreateCategoryPayload } from '@/types/category'
@@ -78,13 +81,31 @@ export function useUploadStagedInventoryImage() {
   })
 }
 
-export function useUploadInventoryGridProductImage() {
-  const queryClient = useQueryClient()
-
+export function useUploadGalleryImage() {
   return useMutation({
-    mutationFn: (payload: UploadInventoryGridProductImagePayload) => uploadInventoryGridProductImage(payload),
+    mutationFn: (payload: GalleryUploadPayload) => uploadGalleryImage(payload),
     retry: false,
-    onSuccess: () => markInventoryCachesStale(queryClient),
+  })
+}
+
+export function useLinkGalleryUploads() {
+  return useMutation({
+    mutationFn: (payload: GalleryLinkPayload) => linkGalleryUploads(payload),
+    retry: false,
+  })
+}
+
+export function useMutateProductGallery() {
+  return useMutation({
+    mutationFn: (payload: GalleryMutationRequest) => mutateProductGallery(payload),
+    retry: false,
+  })
+}
+
+export function useRetryGallerySync() {
+  return useMutation({
+    mutationFn: (rowToken: string) => retryGallerySync({ rowToken }),
+    retry: false,
   })
 }
 
@@ -95,13 +116,6 @@ export function useCreateInventoryGridCategory() {
     mutationFn: (payload: CreateCategoryPayload) => createCategory(payload),
     retry: false,
     onSuccess: () => markInventoryCachesStale(queryClient),
-  })
-}
-
-export function useUploadInventoryWorkbookImage() {
-  return useMutation({
-    mutationFn: (payload: InventoryWorkbookImageUploadPayload) => uploadInventoryWorkbookImage(payload),
-    retry: false,
   })
 }
 

@@ -269,8 +269,9 @@ export function DataTable<TData>({
                   key={row.id}
                   data-state={row.getIsSelected() ? 'selected' : undefined}
                   className={cn(onRowClick && 'cursor-pointer')}
-                  onClick={() => {
-                    if (onRowClick) {
+                  onClick={(event) => {
+                    // Row activation must not swallow clicks meant for row controls (view link, menus, checkboxes).
+                    if (onRowClick && !(event.target as HTMLElement).closest('a, button, input, select, textarea, label, [role="menuitem"]')) {
                       onRowClick(row.original)
                     }
                   }}

@@ -481,7 +481,7 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="truncate text-2xl font-semibold tracking-tight text-text-primary">
-                Request <span className="tabular-nums">{request.id.slice(0, 8)}</span>
+                Request <span className="tabular-nums">{request.id}</span>
               </h1>
               <StatusBadge status={request.status} />
             </div>

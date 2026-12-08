@@ -81,6 +81,11 @@ export async function getProductEditFields(id: string): Promise<ProductEditField
   return data.data
 }
 
+export async function verifyProductGallery(id: string, expectedUpdatedAt: string): Promise<Product> {
+  const { data } = await apiClient.post<ApiSuccessResponse<Product>>(`/products/${id}/gallery/verify`, { expectedUpdatedAt })
+  return data.data
+}
+
 export async function updateProduct(id: string, payload: UpdateProductPayload): Promise<UpdateProductResult> {
   const { data } = await apiClient.patch<ApiSuccessResponse<Product> & { wordPressSync?: ProductWordPressSyncResult }>(
     `/products/${id}`,

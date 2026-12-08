@@ -9,7 +9,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test:quantities": "node src/lib/quantity.test.ts",
-    "test:inventory-grid": "node src/lib/inventoryGrid/gridAdapter.test.ts",
+    "test:inventory-grid": "node src/lib/inventoryGrid/gridAdapter.test.ts && node src/lib/inventoryGrid/gallery.test.ts",
     "test:requests": "node src/lib/requestEdit.test.ts",
     "test:realtime": "node src/lib/realtimeNotifications.test.mjs",
     "test:accounts": "node src/lib/accountsDecimal.test.ts",

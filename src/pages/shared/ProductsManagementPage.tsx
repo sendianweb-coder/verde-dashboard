@@ -1,7 +1,7 @@
 import type { ColumnDef } from '@tanstack/react-table'
 import { Eye, FileSpreadsheet, Filter, MoreHorizontal, Package, Pencil, Power, RefreshCw } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -116,6 +116,7 @@ interface ProductsManagementPageProps {
 }
 
 export function ProductsManagementPage({ routePrefix }: ProductsManagementPageProps) {
+  const navigate = useNavigate()
   const productPath = routePrefix === 'admin' ? '/admin/products' : '/store-keeper/products'
   const inventoryGridPath = routePrefix === 'admin' ? '/admin/inventory-grid' : '/store-keeper/inventory-grid'
   const isAdmin = routePrefix === 'admin'
@@ -325,6 +326,7 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
           setPageIndex(0)
         }}
         getRowId={(product) => product.id}
+        onRowClick={(product) => navigate(`${productPath}/${product.id}`)}
         filters={
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

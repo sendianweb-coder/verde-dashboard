@@ -7,6 +7,7 @@ import type {
   InventoryWorkbookRowChange,
   InventoryWorkbookSheetMetadata,
   InventoryWorkbookWritableField,
+  InventoryGalleryRowState,
   UniverCellPrimitive,
 } from '../../types/inventoryWorkbook.ts'
 
@@ -23,6 +24,7 @@ export type InventoryGridRow = {
   rowToken?: string
   baseUpdatedAt?: string
   draftOrder?: number
+  gallery?: InventoryGalleryRowState
   error?: string
   [field: string]: unknown
 }
@@ -180,6 +182,8 @@ export const buildInventoryGridSession = (response: InventoryWorkbookResponse): 
         rowToken,
         baseUpdatedAt: String(updatedAtColumn ? getCellValue(response, sheetMetadata.sheetId, rowIndex, updatedAtColumn.columnIndex) ?? '' : ''),
       }
+      const gallery = sheetMetadata.rowGalleries?.[String(rowIndex)]
+      if (gallery) row.gallery = gallery
       for (const column of sheetMetadata.columns) {
         const field = column.key as InventoryWorkbookWritableField
         if (column.key === 'updatedAt' || !isWritableField(column.key)) continue
@@ -248,6 +252,7 @@ export const reconcileSaveResponse = (
       if (!previous) continue
       const values = { ...previous.values }
       for (const [field, patch] of Object.entries(submitted.fields)) values[field as InventoryWorkbookWritableField] = patch.newValue
+      if ('imageUrl' in values && result.imageUrl !== undefined) values.imageUrl = result.imageUrl
       baseline.set(id, {
         ...previous,
         values,

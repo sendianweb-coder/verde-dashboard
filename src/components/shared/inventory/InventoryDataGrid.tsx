@@ -20,9 +20,10 @@ import {
   type GridReadyEvent,
 } from 'ag-grid-community'
 import { AgGridProvider, AgGridReact } from 'ag-grid-react'
-import { ImagePlus } from 'lucide-react'
+import { AlertCircle, ImageOff, ImagePlus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { gallerySyncLabel } from '@/lib/inventoryGrid/gallery'
 import { formatInventoryDateTime } from '@/lib/inventoryGrid/dateTimeCells'
 import {
   buildInventoryColumnState,
@@ -31,6 +32,7 @@ import {
   type InventoryColumnLayout,
 } from '@/lib/inventoryGrid/columnLayout'
 import { partitionInventoryGridRows, type InventoryGridRow } from '@/lib/inventoryGrid/gridAdapter'
+import type { GalleryViewImage } from '@/components/shared/inventory/ProductGalleryDialog'
 import type { InventoryWorkbookSheetMetadata } from '@/types/inventoryWorkbook'
 import type { UserRole } from '@/types/auth'
 import { cn } from '@/lib/utils'
@@ -79,11 +81,12 @@ type Props = {
   onColumnLayoutChange: (layout: InventoryColumnLayout) => void
   isBusy?: boolean
   onCellEditRequest: (event: CellEditRequestEvent<InventoryGridRow>) => void
-  onImageClick: (row: InventoryGridRow, column: string) => void
+  onGalleryClick: (row: InventoryGridRow, imageKey?: string) => void
   onSelectionChanged?: (event: SelectionChangedEvent<InventoryGridRow>) => void
   onGridReady?: (event: GridReadyEvent<InventoryGridRow>) => void
-  getImagePreviewUrl?: (row: InventoryGridRow) => string | undefined
+  getGalleryItems?: (row: InventoryGridRow) => GalleryViewImage[]
   isRowEditable?: (row: InventoryGridRow) => boolean
+  isGalleryBusy?: (row: InventoryGridRow) => boolean
   focusDraftId?: string | null
   pinnedDraftIds?: ReadonlySet<string>
   onDraftFocused?: () => void
@@ -91,20 +94,44 @@ type Props = {
   onDiscardDraft: (row: InventoryGridRow) => void
 }
 
-function ImageCell({ row, onClick, disabled, previewUrl }: { row: InventoryGridRow; onClick: () => void; disabled: boolean; previewUrl?: string }) {
-  const imageUrl = previewUrl || (typeof row.imageUrl === 'string' ? row.imageUrl : '')
-  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null)
-  const imageFailed = failedImageUrl === imageUrl
+function GalleryThumb({ image, index, disabled, onOpen }: { image: GalleryViewImage; index: number; disabled: boolean; onOpen: () => void }) {
+  const [failed, setFailed] = useState(false)
   return (
     <button
       type="button"
-      className="inventory-grid-image-button"
-      aria-label={imageUrl ? `Replace image for ${String(row.name ?? row.sku ?? 'product')}` : `Add image for ${String(row.name ?? row.sku ?? 'product')}`}
-      onClick={onClick}
+      className="inventory-gallery-thumb"
+      aria-label={`${index === 0 ? 'Main image' : `Image ${index + 1}`}${failed ? ', failed to load' : ''}`}
+      onClick={onOpen}
       disabled={disabled}
     >
-      {imageUrl && !imageFailed ? <img src={imageUrl} alt="" onError={() => setFailedImageUrl(imageUrl)} /> : <ImagePlus className="size-4" aria-hidden="true" />}
+      {failed ? <ImageOff className="size-4" aria-hidden="true" /> : <img src={image.url} alt="" loading="lazy" onError={() => setFailed(true)} />}
     </button>
+  )
+}
+
+function GalleryCell({ row, images, onClick, disabled }: { row: InventoryGridRow; images: GalleryViewImage[]; onClick: (imageKey?: string) => void; disabled: boolean }) {
+  const name = String(row.name ?? row.sku ?? 'product')
+  const status = row.kind === 'persisted' ? gallerySyncLabel(row.gallery?.syncStatus, row.gallery?.syncError) : null
+  return (
+    <div className="inventory-gallery-cell">
+      <div className="inventory-gallery-strip" aria-label={`${images.length} of 5 images for ${name}`}>
+        {images.length === 0 ? <span className="inventory-gallery-placeholder">No image</span> : null}
+        {images.map((image, index) => <GalleryThumb key={image.key} image={image} index={index} disabled={disabled} onOpen={() => onClick(image.key)} />)}
+      </div>
+      <div className="inventory-gallery-fixed">
+        <button
+          type="button"
+          className="inventory-gallery-add"
+          onClick={() => onClick()}
+          disabled={disabled}
+          aria-label={`${images.length === 0 ? 'Add images' : 'Manage images'} for ${name}`}
+        >
+          <ImagePlus className="size-4" aria-hidden="true" />
+        </button>
+        <span className="inventory-gallery-count">{images.length}/5</span>
+        {status ? <span title={status} className="text-amber-700"><AlertCircle className="size-3" aria-hidden="true" /><span className="sr-only">{status}</span></span> : null}
+      </div>
+    </div>
   )
 }
 
@@ -125,7 +152,7 @@ function ToggleCell({ row, field, onEdit, disabled }: { row: InventoryGridRow; f
   )
 }
 
-export function InventoryDataGrid({ rows, sheet, role, columnLayout, onColumnLayoutChange, isBusy = false, onCellEditRequest, onImageClick, onSelectionChanged, onGridReady, getImagePreviewUrl, isRowEditable = () => true, focusDraftId, pinnedDraftIds, onDraftFocused, onEditingChanged, onDiscardDraft }: Props) {
+export function InventoryDataGrid({ rows, sheet, role, columnLayout, onColumnLayoutChange, isBusy = false, onCellEditRequest, onGalleryClick, onSelectionChanged, onGridReady, getGalleryItems, isGalleryBusy, isRowEditable = () => true, focusDraftId, pinnedDraftIds, onDraftFocused, onEditingChanged, onDiscardDraft }: Props) {
   const apiRef = useRef<GridApi<InventoryGridRow> | null>(null)
   const [gridReadyVersion, setGridReadyVersion] = useState(0)
   const { pinnedTopRows, bodyRows } = useMemo(() => partitionInventoryGridRows(rows, pinnedDraftIds), [pinnedDraftIds, rows])
@@ -178,7 +205,7 @@ export function InventoryDataGrid({ rows, sheet, role, columnLayout, onColumnLay
       return { ...base, editable: false, filter: false, valueFormatter: ({ value }) => formatInventoryDateTime(value) }
     }
     if (column.key === 'imageUrl') {
-      return { ...base, editable: false, width: 92, minWidth: 92, cellRenderer: (params: { data: InventoryGridRow }) => params.data ? <ImageCell row={params.data} previewUrl={getImagePreviewUrl?.(params.data)} disabled={isBusy || column.readOnly || !isRowEditable(params.data)} onClick={() => onImageClick(params.data, column.key)} /> : null }
+      return { ...base, editable: false, width: 270, minWidth: 200, cellRenderer: (params: { data: InventoryGridRow }) => params.data ? <GalleryCell row={params.data} images={getGalleryItems?.(params.data) ?? []} disabled={isBusy || Boolean(isGalleryBusy?.(params.data)) || column.readOnly || !isRowEditable(params.data)} onClick={(imageKey) => onGalleryClick(params.data, imageKey)} /> : null }
     }
     if (booleanFields.has(column.key)) {
       return { ...base, editable: false, width: 112, minWidth: 112, cellRenderer: (params: { data: InventoryGridRow }) => params.data ? <ToggleCell row={params.data} disabled={isBusy || column.readOnly || !isRowEditable(params.data)} field={column.key as 'published' | 'featured'} onEdit={(value) => onCellEditRequest({ data: params.data, colDef: base, newValue: value, oldValue: params.data[column.key] } as CellEditRequestEvent<InventoryGridRow>)} /> : null }
@@ -198,7 +225,7 @@ export function InventoryDataGrid({ rows, sheet, role, columnLayout, onColumnLay
       cellRenderer: ({ value }: { value?: string }) => value ? <span role="alert" className="text-sm text-red-700" title={value}>{value}</span> : null,
     })
     return columns
-  }, [availableColumns, getImagePreviewUrl, hasDraftRows, hasRowErrors, isBusy, isRowEditable, onCellEditRequest, onDiscardDraft, onImageClick])
+  }, [availableColumns, getGalleryItems, hasDraftRows, hasRowErrors, isBusy, isGalleryBusy, isRowEditable, onCellEditRequest, onDiscardDraft, onGalleryClick])
 
   return (
     <AgGridProvider modules={modules}>

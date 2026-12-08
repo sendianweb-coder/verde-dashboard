@@ -1,18 +1,23 @@
-import type { ColumnDef } from '@tanstack/react-table'
-import { useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import type { ColumnDef, SortingState } from '@tanstack/react-table'
+import { ArrowLeft, Copy, Download, ImagePlus, Package, Pencil, SlidersHorizontal, ZoomIn, ZoomOut } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { EditProductDialog } from '@/components/admin/products/EditProductDialog'
 import { ProductCostingDialog } from '@/components/admin/products/ProductCostingDialog'
-import { PageHeader } from '@/components/layout/PageHeader'
 import { DataTable } from '@/components/shared/DataTable'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { PageSkeleton } from '@/components/shared/PageSkeleton'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useAdjustStock, useProduct, useProductEditFields, useProductMovements } from '@/hooks/useProducts'
 import { getErrorMessage } from '@/lib/errors'
+import { filterMovements, movementsCsv, stockAdjustmentError, stockAllocation, type MovementFilter } from '@/lib/productDetail/helpers'
+import { subtractQuantities } from '@/lib/quantity'
+import { cn } from '@/lib/utils'
 import type { Product, ProductDecimal, StockMovement } from '@/types/product'
 
 interface ProductDetailPageProps {
@@ -22,6 +27,10 @@ interface ProductDetailPageProps {
   canEdit?: boolean
   canEditCosting?: boolean
 }
+
+const ZOOM_MIN = 1
+const ZOOM_MAX = 4
+const ZOOM_STEP = 0.5
 
 function formatMeasurement(value: ProductDecimal | null | undefined, unit: string) {
   return value === null || value === undefined ? null : `${value} ${unit}`
@@ -34,7 +43,7 @@ function formatPrice(value: ProductDecimal | null | undefined) {
 }
 
 function formatDate(value: string | null | undefined) {
-  return value ? new Date(value).toLocaleString() : '--'
+  return value ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(value)) : '--'
 }
 
 function detailValue(value: string | number | null | undefined) {
@@ -55,6 +64,9 @@ function getProductAttributes(product: Product) {
     { label: 'Origin', value: product.origin },
     { label: 'Color type', value: product.colorType },
     { label: 'Pot type', value: product.potType },
+    { label: 'Variety', value: product.variety },
+    { label: 'Grade', value: product.grade },
+    { label: 'Supplier', value: product.supplierName },
     { label: 'Weight', value: formatMeasurement(product.weightKg, 'kg') },
     { label: 'Length', value: formatMeasurement(product.lengthCm, 'cm') },
     { label: 'Width', value: formatMeasurement(product.widthCm, 'cm') },
@@ -63,9 +75,29 @@ function getProductAttributes(product: Product) {
 }
 
 export function ProductDetailPage({ backPath, requestPath, showStockAdjustment = false, canEdit = false, canEditCosting = false }: ProductDetailPageProps) {
-  const navigate = useNavigate()
   const { id = '' } = useParams()
-  const [delta, setDelta] = useState(0)
+  const [delta, setDelta] = useState('')
+  const [imageOpen, setImageOpen] = useState(false)
+  const [zoom, setZoom] = useState(ZOOM_MIN)
+  const [adjustOpen, setAdjustOpen] = useState(false)
+  const adjustTriggerRef = useRef<HTMLButtonElement>(null)
+  const zoomTriggerRef = useRef<HTMLButtonElement>(null)
+  const imageScrollerRef = useRef<HTMLDivElement>(null)
+
+  // Keep the zoomed image centered on the area being inspected instead of its top-left corner.
+  useEffect(() => {
+    const scroller = imageScrollerRef.current
+    if (imageOpen && scroller) {
+      scroller.scrollLeft = (scroller.scrollWidth - scroller.clientWidth) / 2
+      scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) / 2
+    }
+  }, [zoom, imageOpen])
+  const [adjustError, setAdjustError] = useState<string | null>(null)
+  const [tab, setTab] = useState('overview')
+  const [search, setSearch] = useState('')
+  const [pageIndex, setPageIndex] = useState(0)
+  const [sorting, setSorting] = useState<SortingState>([{ id: 'createdAt', desc: true }])
+  const [movementFilter, setMovementFilter] = useState<MovementFilter>('all')
   const [note, setNote] = useState('')
   const [editProductId, setEditProductId] = useState<string | null>(null)
   const [costingOpen, setCostingOpen] = useState(false)
@@ -74,17 +106,19 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
   const editFieldsQuery = useProductEditFields(id, canEdit)
   const movementsQuery = useProductMovements(id)
   const adjustStockMutation = useAdjustStock()
+  const movements = useMemo(() => filterMovements(movementsQuery.data ?? [], search, movementFilter), [movementsQuery.data, search, movementFilter])
 
   const movementColumns = useMemo<Array<ColumnDef<StockMovement>>>(
     () => [
-      { accessorKey: 'type', header: 'Type' },
+      { accessorKey: 'type', header: 'Type', cell: ({ row }) => <span className="rounded-md border border-border bg-surface px-2 py-1 text-xs font-medium">{row.original.type.replaceAll('_', ' ')}</span> },
       {
         id: 'actor',
         accessorFn: (movement) => movement.actor?.name ?? 'Unknown',
         header: 'Actor',
         cell: ({ row }) => <span>{row.original.actor?.name ?? 'Unknown'}</span>,
       },
-      { accessorKey: 'delta', header: 'Delta' },
+      { accessorKey: 'delta', header: 'Delta', cell: ({ row }) => <span className={cn('font-medium tabular-nums', row.original.delta > 0 && 'text-brand-700')}>{row.original.delta > 0 ? '+' : ''}{row.original.delta}</span> },
+      { accessorKey: 'note', header: 'Note', cell: ({ row }) => <span className="block max-w-64 whitespace-pre-wrap break-words text-text-secondary">{detailValue(row.original.note)}</span> },
       {
         id: 'referenceId',
         accessorFn: (movement) => movement.requestReference ?? movement.referenceId ?? '',
@@ -101,7 +135,7 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
       {
         accessorKey: 'createdAt',
         header: 'Date',
-        cell: ({ row }) => <span>{new Date(row.original.createdAt).toLocaleString()}</span>,
+        cell: ({ row }) => <span className="whitespace-nowrap text-xs tabular-nums text-text-secondary">{formatDate(row.original.createdAt)}</span>,
       },
     ],
     [requestPath],
@@ -148,116 +182,101 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
     { label: 'Last synced', value: formatDate(product.lastSyncedAt) },
   ]
 
+  const requestReferences = [...new Set((movementsQuery.data ?? []).filter((movement) => movement.type === 'INTERNAL_USE' && movement.requestReference).map((movement) => movement.requestReference!))]
+  const allocation = stockAllocation(product.totalQuantity, product.reservedQuantity, product.availableQuantity)
+  const tabs = [['overview', 'Overview'], ['specifications', 'Specifications'], ['pricing', 'Pricing & catalog'], ['activity', 'Activity'], ['requests', 'Related requests']]
+  const validationError = stockAdjustmentError(delta, note, product.totalQuantity, product.reservedQuantity)
+  const canViewCosting = product.costPrice !== undefined || product.sellingPrice !== undefined || Boolean(product.costMethod)
+
+  const exportMovements = () => {
+    const url = URL.createObjectURL(new Blob(['\uFEFF', movementsCsv(movements)], { type: 'text/csv;charset=utf-8;' }))
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = 'product-movements.csv'
+    anchor.click()
+    setTimeout(() => URL.revokeObjectURL(url), 0)
+  }
+
   const handleAdjustStock = async () => {
+    if (validationError) { setAdjustError(validationError); return }
+    setAdjustError(null)
     try {
       await adjustStockMutation.mutateAsync({
         id: product.id,
         payload: {
-          delta,
-          note,
+          delta: Number(delta),
+          note: note.trim(),
         },
       })
 
       toast.success('Stock adjusted successfully')
-      setDelta(0)
+      setAdjustOpen(false)
+      setDelta('')
       setNote('')
     } catch (error) {
-      toast.error(getErrorMessage(error, { context: 'stock' }))
+      setAdjustError(getErrorMessage(error, { context: 'stock' }))
     }
   }
 
   return (
-    <section className="space-y-6">
-      <PageHeader
-        title={product.name}
-        subtitle={`SKU ${product.sku} · ${product.category?.name ?? 'Uncategorized'}`}
-        action={
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="secondary" onClick={() => navigate(backPath)}>Back</Button>
-            {showStockAdjustment ? <Button asChild variant="outline"><a href="#product-stock-adjustment">Adjust stock</a></Button> : null}
-            {canEdit && productQuery.data ? <Button type="button" onClick={() => setEditProductId(productQuery.data!.id)}>Edit product</Button> : null}
+    <section className="space-y-5">
+      <header className="space-y-3">
+        <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm text-text-secondary">
+          <Link to={backPath} className="inline-flex items-center gap-1 rounded-sm hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"><ArrowLeft className="size-4" aria-hidden="true" />Products</Link>
+          <span aria-hidden="true">/</span><span className="min-w-0 truncate" aria-current="page">{product.name}</span>
+        </nav>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-2">
+            <h1 className="break-words text-2xl font-semibold text-text-primary">{product.name}</h1>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
+              <span className="break-all">SKU {product.sku}</span>
+              <Button type="button" size="icon" variant="ghost" className="size-7" aria-label="Copy SKU" onClick={async () => { try { await navigator.clipboard.writeText(product.sku); toast.success('SKU copied') } catch { toast.error('Unable to copy SKU. Select and copy the SKU manually.') } }}><Copy className="size-3.5" aria-hidden="true" /></Button>
+              <span className={cn('rounded-md border px-2 py-0.5', product.isActive ? 'border-brand-100 bg-brand-50 text-brand-700' : 'border-border bg-surface')}>{product.isActive ? 'Active' : 'Inactive'}</span>
+              <span className="rounded-md border border-border bg-surface px-2 py-0.5">{product.published ? 'Published' : 'Unpublished'}</span>
+            </div>
           </div>
-        }
-      />
-
-      <section className="grid gap-4 sm:grid-cols-[minmax(10rem,0.4fr)_1fr]">
-        <article className="flex min-h-44 items-center justify-center rounded-xl border border-border bg-surface-raised p-4">
-          {product.imageUrl ? <img src={product.imageUrl} alt={`${product.name} product`} className="max-h-56 w-full object-contain" /> : <p className="text-sm text-text-muted">Image: --</p>}
-        </article>
-        <div className="grid gap-4 sm:grid-cols-3">
-          <article className="rounded-xl border border-border bg-surface-raised p-5">
-          <p className="text-sm text-text-secondary">Total quantity</p>
-          <p className="mt-2 text-3xl font-bold text-text-primary">{product.totalQuantity}</p>
-        </article>
-        <article className="rounded-xl border border-border bg-surface-raised p-5">
-          <p className="text-sm text-text-secondary">Reserved quantity</p>
-          <p className="mt-2 text-3xl font-bold text-text-primary">{product.reservedQuantity}</p>
-        </article>
-          <article className="rounded-xl border border-border bg-surface-raised p-5">
-            <p className="text-sm text-text-secondary">Available quantity</p>
-            <p className="mt-2 text-3xl font-bold text-text-primary">{product.availableQuantity}</p>
-          </article>
+          <div className="flex flex-wrap gap-2">
+            {showStockAdjustment ? <Button ref={adjustTriggerRef} type="button" variant="outline" onClick={() => { setAdjustError(null); setAdjustOpen(true) }}><SlidersHorizontal className="mr-2 size-4" aria-hidden="true" />Adjust stock</Button> : null}
+            {canEdit ? <Button type="button" onClick={() => setEditProductId(product.id)}><Pencil className="mr-2 size-4" aria-hidden="true" />Edit product</Button> : null}
+          </div>
         </div>
-      </section>
-
-      <section className="grid gap-4 lg:grid-cols-2">
-        <article className="rounded-xl border border-border bg-surface-raised p-5">
-          <h2 className="text-lg font-semibold text-text-primary">Descriptions</h2>
-          <dl className="mt-3 space-y-4">
-            <div>
-              <dt className="text-xs font-medium text-text-secondary">Description</dt>
-              <dd className="mt-1 whitespace-pre-line text-sm leading-6 text-text-primary">{detailValue(product.description)}</dd>
+      </header>
+      <div className="grid items-start gap-5 xl:grid-cols-[280px_minmax(0,1fr)]">
+        <aside aria-label="Product summary" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-1">
+          <section className="overflow-hidden rounded-xl border border-border bg-surface-raised">
+            <div className="relative flex h-56 items-center justify-center border-b border-border bg-surface p-5">
+              {product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full max-w-full rounded-lg object-contain outline outline-1 outline-black/10" /> : <div className="text-center text-text-muted"><Package className="mx-auto mb-2 size-10" aria-hidden="true" /><p className="text-sm">No product image</p></div>}
+              {product.imageUrl ? (
+                <Button ref={zoomTriggerRef} type="button" size="icon" variant="secondary" className="absolute right-3 top-3 size-10 rounded-xl bg-surface-raised hover:bg-surface" aria-label="Zoom product image" title="Zoom image" onClick={() => { setZoom(ZOOM_MIN); setImageOpen(true) }}><ZoomIn className="size-4" aria-hidden="true" /></Button>
+              ) : canEdit ? (
+                <Button type="button" size="sm" variant="secondary" className="absolute right-3 top-3 gap-1.5 rounded-xl bg-surface-raised hover:bg-surface" onClick={() => setEditProductId(product.id)}><ImagePlus className="size-4" aria-hidden="true" />Add image</Button>
+              ) : null}
             </div>
-            <div>
-              <dt className="text-xs font-medium text-text-secondary">Short description</dt>
-              <dd className="mt-1 whitespace-pre-line text-sm leading-6 text-text-primary">{detailValue(product.shortDescription)}</dd>
+            <div className="p-5"><h2 className="text-sm font-semibold">Product identity</h2><DetailList items={attributes.filter((item) => ['Category', 'Brand', 'Latin name', 'Unit of measure', 'Origin'].includes(item.label))} /></div>
+          </section>
+          <section className="rounded-xl border border-border bg-surface-raised p-5"><h2 className="text-sm font-semibold">Catalog status</h2><DetailList items={publishingDetails.filter((item) => ['Published', 'Featured', 'Catalog visibility', 'Backorders'].includes(item.label))} /><Button type="button" variant="link" className="mt-2 h-auto p-0 text-xs" onClick={() => setTab('pricing')}>View catalog settings</Button></section>
+        </aside>
+        <div className="min-w-0 space-y-5">
+          <section className="rounded-xl border border-border bg-surface-raised p-5" aria-label="Inventory overview">
+            <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-base font-semibold">Inventory overview</h2><p className="mt-1 text-xs text-text-secondary">Current quantities · Unit: {product.unitOfMeasure ?? 'Not specified'}</p></div><span className="rounded-md border border-border bg-surface px-2 py-1 text-xs">{product.stockStatus === 'instock' ? 'In stock' : product.stockStatus === 'outofstock' ? 'Out of stock' : 'Stock status not set'}</span></div>
+            <dl className="my-5 grid grid-cols-3 gap-3">{[{ label: 'Total quantity', value: product.totalQuantity }, { label: 'Reserved quantity', value: product.reservedQuantity }, { label: 'Available quantity', value: product.availableQuantity }].map((item) => <div key={item.label}><dt className="text-xs text-text-secondary">{item.label}</dt><dd className={cn('mt-2 text-2xl font-semibold tabular-nums sm:text-3xl', item.label === 'Available quantity' && item.value > 0 && 'text-brand-700')}>{item.value}</dd></div>)}</dl>
+            {allocation ? <div><div role="img" aria-label={`${allocation.availablePercent.toFixed(1)}% available, ${allocation.reservedPercent.toFixed(1)}% reserved`} className="flex h-2 overflow-hidden rounded-full bg-surface"><div className="bg-brand-600" style={{ width: `${allocation.availablePercent}%` }} /><div className="bg-text-muted" style={{ width: `${allocation.reservedPercent}%` }} /></div><p className="mt-2 text-xs tabular-nums text-text-secondary">{allocation.availablePercent.toFixed(1)}% available · {product.reservedQuantity} reserved</p></div> : <p className="text-xs text-text-secondary">{product.totalQuantity === 0 && product.reservedQuantity === 0 && product.availableQuantity === 0 ? 'No stock to allocate.' : 'Allocation unavailable: quantities do not balance.'}</p>}
+          </section>
+          <section className="overflow-hidden rounded-xl border border-border bg-surface-raised" aria-label="Product information">
+            <div role="tablist" aria-label="Product information" className="flex overflow-x-auto border-b border-border px-3">
+              {tabs.map(([value, label], index) => <button key={value} type="button" role="tab" id={`product-tab-${value}`} aria-selected={tab === value} aria-controls={`product-panel-${value}`} tabIndex={tab === value ? 0 : -1} className={cn('shrink-0 border-b-2 px-3 py-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600', tab === value ? 'border-brand-600 font-medium text-text-primary' : 'border-transparent text-text-secondary hover:text-text-primary')} onClick={() => setTab(value)} onKeyDown={(event) => {
+                const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index - 1 + tabs.length) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : null
+                if (next !== null) { event.preventDefault(); setTab(tabs[next][0]); document.getElementById(`product-tab-${tabs[next][0]}`)?.focus() }
+              }}>{label}</button>)}
             </div>
-          </dl>
-        </article>
-
-        <article className="rounded-xl border border-border bg-surface-raised p-5">
-          <h2 className="text-lg font-semibold text-text-primary">Specifications</h2>
-          <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
-            {attributes.map((attribute) => (
-              <div key={attribute.label} className="min-w-0">
-                <dt className="text-xs font-medium text-text-secondary">{attribute.label}</dt>
-                <dd className="mt-0.5 break-words text-sm text-text-primary">{attribute.value}</dd>
-              </div>
-            ))}
-          </dl>
-        </article>
-      </section>
-
-      <section className="grid gap-4 lg:grid-cols-2">
-        <article className="rounded-xl border border-border bg-surface-raised p-5">
-          <h2 className="text-lg font-semibold text-text-primary">Catalog and pricing</h2>
-          <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
-            {publishingDetails.map((item) => (
-              <div key={item.label} className="min-w-0">
-                <dt className="text-xs font-medium text-text-secondary">{item.label}</dt>
-                <dd className="mt-0.5 break-words text-sm text-text-primary">{item.value}</dd>
-              </div>
-            ))}
-          </dl>
-        </article>
-
-        {product.costPrice !== undefined || product.sellingPrice !== undefined || product.costMethod ? (
-          <article className="rounded-xl border border-border bg-surface-raised p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-semibold text-text-primary">Costing</h2>
-              {canEditCosting ? <Button type="button" size="sm" variant="secondary" onClick={() => setCostingOpen(true)}>Edit costing</Button> : null}
-            </div>
-            <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
-              {costingDetails.map((item) => (
-                <div key={item.label} className="min-w-0">
-                  <dt className="text-xs font-medium text-text-secondary">{item.label}</dt>
-                  <dd className="mt-0.5 break-words text-sm text-text-primary">{item.value}</dd>
-                </div>
-              ))}
-            </dl>
-          </article>
-        ) : null}
-      </section>
+            {tabs.map(([value]) => <div key={value} role="tabpanel" id={`product-panel-${value}`} aria-labelledby={`product-tab-${value}`} hidden={tab !== value} tabIndex={0} className="p-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600">
+              {value === 'overview' ? <div className="space-y-5"><div className="grid gap-5 sm:grid-cols-2"><div><h2 className="text-sm font-semibold">Specifications</h2><DetailList items={attributes.filter((item) => ['Pot size', 'Display height', 'Shape', 'Pot type'].includes(item.label))} columns /><Button type="button" variant="link" className="mt-2 h-auto p-0 text-xs" onClick={() => setTab('specifications')}>View all specifications</Button></div><div><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">Pricing & costing</h2>{canViewCosting && canEditCosting ? <Button type="button" variant="link" className="h-auto p-0 text-xs" onClick={() => setCostingOpen(true)}>Edit costing</Button> : null}</div><DetailList items={[...publishingDetails.slice(0, canEdit ? 2 : 1), ...(canViewCosting ? costingDetails : [])]} columns /><Button type="button" variant="link" className="mt-2 h-auto p-0 text-xs" onClick={() => setTab('pricing')}>View pricing and catalog</Button></div></div><h2 className="text-sm font-semibold">Descriptions</h2><DetailList items={[{ label: 'Description', value: detailValue(product.description) }, { label: 'Short description', value: detailValue(product.shortDescription) }]} /></div> : null}
+              {value === 'specifications' ? <><h2 className="text-base font-semibold">Product specifications</h2><DetailList items={attributes} columns /></> : null}
+              {value === 'pricing' ? <div className="space-y-5"><div><h2 className="text-base font-semibold">Catalog and pricing</h2><DetailList items={publishingDetails} columns /></div>{canViewCosting ? <div className="border-t border-border pt-5"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-base font-semibold">Costing</h2>{canEditCosting ? <Button type="button" size="sm" variant="secondary" onClick={() => setCostingOpen(true)}>Edit costing</Button> : null}</div><DetailList items={costingDetails} columns /></div> : null}</div> : null}
+              {value === 'activity' ? <><h2 className="text-base font-semibold">Inventory activity</h2><p className="mt-2 text-sm text-text-secondary">Search, filter or export the recorded stock movements below.</p><Button asChild variant="link" className="mt-2 h-auto p-0"><a href="#product-movement-history">View movement history</a></Button></> : null}
+              {value === 'requests' ? <div><h2 className="text-base font-semibold">Related requests</h2><p className="mt-2 text-sm text-text-secondary">Only requests linked to recorded internal-use stock movements are shown. Pending and other requests may not appear here.</p>{movementsQuery.isError ? <p role="alert" className="mt-4 text-sm">{getErrorMessage(movementsQuery.error, { context: 'load' })}</p> : requestReferences.length ? <ul className="mt-4 space-y-2">{requestReferences.map((reference) => <li key={reference}><Link className="rounded-sm text-sm text-brand-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600" to={`${requestPath}/${reference}`}>Request {reference}</Link></li>)}</ul> : <p className="mt-4 text-sm text-text-secondary">No linked requests in the recorded movements.</p>}</div> : null}
+            </div>)}
+          </section>
 
       <details className="rounded-xl border border-border bg-surface-raised p-5">
         <summary className="cursor-pointer text-lg font-semibold text-text-primary">Record metadata</summary>
@@ -279,34 +298,77 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
         </div>
       </details>
 
-      {showStockAdjustment ? (
-        <section id="product-stock-adjustment" className="scroll-mt-6 rounded-xl border border-border bg-surface-raised p-5">
-          <h2 className="text-lg font-semibold text-text-primary">Stock adjustment</h2>
-          <div className="mt-4 grid gap-3 sm:grid-cols-[180px_1fr_auto]">
-            <Input type="number" step="0.001" value={delta} onChange={(event) => setDelta(Number(event.target.value))} />
-            <Input placeholder="Adjustment note" value={note} onChange={(event) => setNote(event.target.value)} />
-            <Button type="button" onClick={handleAdjustStock} disabled={adjustStockMutation.isPending || !note.trim()}>
-              {adjustStockMutation.isPending ? 'Saving...' : 'Apply'}
-            </Button>
+      {product.imageUrl ? <Dialog open={imageOpen} onOpenChange={(open) => { setImageOpen(open); if (open) setZoom(ZOOM_MIN) }}>
+        <DialogContent
+          className="w-[calc(100%-2rem)] sm:max-w-3xl"
+          onCloseAutoFocus={(event) => { event.preventDefault(); zoomTriggerRef.current?.focus() }}
+          onKeyDown={(event) => {
+            if (event.key === '+' || event.key === '=') { event.preventDefault(); setZoom((value) => Math.min(ZOOM_MAX, value + ZOOM_STEP)) }
+            else if (event.key === '-') { event.preventDefault(); setZoom((value) => Math.max(ZOOM_MIN, value - ZOOM_STEP)) }
+            else if (event.key === '0') { event.preventDefault(); setZoom(ZOOM_MIN) }
+          }}
+        >
+          <DialogHeader><DialogTitle>{product.name}</DialogTitle><DialogDescription>Product image. Use the zoom controls to inspect details.</DialogDescription></DialogHeader>
+          <div ref={imageScrollerRef} className="max-h-[65dvh] overflow-auto rounded-lg border border-border bg-surface p-2">
+            <img src={product.imageUrl} alt={`${product.name} at ${Math.round(zoom * 100)}% zoom`} style={zoom === ZOOM_MIN ? undefined : { width: `${zoom * 100}%` }} className={cn('mx-auto block h-auto max-w-none outline outline-1 outline-black/10', zoom === ZOOM_MIN && 'max-h-[60dvh] max-w-full')} />
           </div>
-        </section>
-      ) : null}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1">
+              <Button type="button" size="icon" variant="outline" className="size-9" aria-label="Zoom out" disabled={zoom <= ZOOM_MIN} onClick={() => setZoom((value) => Math.max(ZOOM_MIN, value - ZOOM_STEP))}><ZoomOut className="size-4" aria-hidden="true" /></Button>
+              <span aria-live="polite" className="w-14 text-center text-sm tabular-nums text-text-secondary">{Math.round(zoom * 100)}%</span>
+              <Button type="button" size="icon" variant="outline" className="size-9" aria-label="Zoom in" disabled={zoom >= ZOOM_MAX} onClick={() => setZoom((value) => Math.min(ZOOM_MAX, value + ZOOM_STEP))}><ZoomIn className="size-4" aria-hidden="true" /></Button>
+            </div>
+            <Button type="button" size="sm" variant="secondary" disabled={zoom === ZOOM_MIN} onClick={() => setZoom(ZOOM_MIN)}>Reset zoom</Button>
+          </div>
+        </DialogContent>
+      </Dialog> : null}
+
+      {showStockAdjustment ? <Dialog open={adjustOpen} onOpenChange={(open) => { if (!adjustStockMutation.isPending) setAdjustOpen(open) }}>
+        <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto motion-reduce:animate-none" onCloseAutoFocus={(event) => { event.preventDefault(); adjustTriggerRef.current?.focus() }}>
+          <DialogHeader><DialogTitle>Adjust stock</DialogTitle><DialogDescription>Record an increase or decrease for {product.name}. Changes update live inventory.</DialogDescription></DialogHeader>
+          <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void handleAdjustStock() }}>
+            <div className="space-y-2"><label htmlFor="stock-delta" className="text-sm font-medium">Quantity change</label><Input id="stock-delta" type="number" step="0.001" required value={delta} onChange={(event) => { setDelta(event.target.value); setAdjustError(null) }} aria-describedby="stock-delta-help stock-adjustment-feedback" disabled={adjustStockMutation.isPending} /><p id="stock-delta-help" className="text-xs text-text-secondary">Positive to increase, negative to decrease. Up to 3 decimal places.</p></div>
+            <div className="space-y-2"><label htmlFor="stock-note" className="text-sm font-medium">Adjustment note (required)</label><Input id="stock-note" required value={note} onChange={(event) => { setNote(event.target.value); setAdjustError(null) }} disabled={adjustStockMutation.isPending} /></div>
+            <p className="rounded-lg bg-surface p-3 text-sm tabular-nums">New total quantity: <strong>{delta.trim() && Number.isFinite(Number(delta)) ? subtractQuantities(product.totalQuantity, -Number(delta)) : product.totalQuantity}</strong><span className="ml-2 text-text-secondary">({product.reservedQuantity} reserved)</span></p>
+            <p id="stock-adjustment-feedback" aria-live="polite" className="text-sm text-text-secondary">{adjustError ?? validationError ?? 'Ready to apply adjustment.'}</p>
+            <DialogFooter><Button type="button" variant="outline" disabled={adjustStockMutation.isPending} onClick={() => setAdjustOpen(false)}>Cancel</Button><Button type="submit" disabled={adjustStockMutation.isPending || Boolean(validationError)}>{adjustStockMutation.isPending ? 'Saving…' : 'Apply adjustment'}</Button></DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog> : null}
 
       {canEdit && editProductId ? <EditProductDialog open productId={editProductId} onOpenChange={(open) => { if (!open) setEditProductId(null) }} /> : null}
       {canEditCosting ? <ProductCostingDialog product={product} open={costingOpen} onOpenChange={setCostingOpen} /> : null}
 
-      <section>
-        <h2 className="mb-3 text-lg font-semibold text-text-primary">Movement history</h2>
+      <section id="product-movement-history" className="scroll-mt-5">
         <DataTable
-          data={movementsQuery.data ?? []}
+          title="Movement history"
+          description="Stock changes and their audit trail."
+          data={movements}
+          getRowId={(movement) => movement.id}
+          resultsLabel="movements"
+          searchPlaceholder="Search movements…"
+          searchValue={search}
+          onSearchChange={(value) => { setSearch(value); setPageIndex(0) }}
+          pageIndex={pageIndex}
+          onPageChange={setPageIndex}
+          sorting={sorting}
+          onSortingChange={setSorting}
+          filters={<Select value={movementFilter} onValueChange={(value) => { setMovementFilter(value as MovementFilter); setPageIndex(0) }}><SelectTrigger className="w-40" aria-label="Filter movements"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All movements</SelectItem><SelectItem value="in">Stock increase</SelectItem><SelectItem value="out">Stock decrease</SelectItem><SelectItem value="zero">No change</SelectItem></SelectContent></Select>}
+          actions={<Button type="button" variant="outline" size="sm" onClick={exportMovements} disabled={movementsQuery.isError || movementsQuery.isLoading || movements.length === 0}><Download className="mr-2 size-4" aria-hidden="true" />Export CSV</Button>}
           columns={movementColumns}
           isLoading={movementsQuery.isLoading}
           hasError={movementsQuery.isError}
           errorDescription={getErrorMessage(movementsQuery.error, { context: 'load' })}
-          emptyTitle="No movements yet"
-          emptyDescription="Stock movement entries will appear after product transactions."
+          emptyTitle={search || movementFilter !== 'all' ? 'No matching movements' : 'No movements yet'}
+          emptyDescription={search || movementFilter !== 'all' ? 'Try another search or movement filter.' : 'Stock movement entries will appear after product transactions.'}
         />
       </section>
+        </div>
+      </div>
     </section>
   )
+}
+
+function DetailList({ items, columns = false }: { items: { label: string; value: string }[]; columns?: boolean }) {
+  return <dl className={cn('mt-3 grid gap-x-5 gap-y-3 text-sm', columns && 'sm:grid-cols-2')}>{items.map((item) => <div key={item.label} className="min-w-0"><dt className="text-xs text-text-secondary">{item.label}</dt><dd className="mt-1 whitespace-pre-line break-words text-text-primary">{item.value}</dd></div>)}</dl>
 }

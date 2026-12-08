@@ -18,7 +18,11 @@ export interface ProductImageInput {
 export interface ProductImage extends ProductImageInput {
   id: string
   sortOrder: number
+  attachmentId?: number | null
+  siteUrl?: string | null
 }
+
+export type ProductEditImageInput = { key: string } | { url: string } | { uploadId: string }
 
 export type ScanResolveStatus = 'RESOLVED' | 'INVALID_PAYLOAD' | 'NOT_FOUND' | 'INACTIVE' | 'OUT_OF_STOCK'
 
@@ -87,6 +91,8 @@ export interface Product {
   category: ProductCategoryRef | null
   imageUrl: string | null
   images?: ProductImage[]
+  galleryRevision?: number
+  galleryHydrationStatus?: 'UNKNOWN' | 'COMPLETE'
   isActive: boolean
   published: boolean
   featured: boolean
@@ -214,6 +220,8 @@ export interface CreateProductPayload {
 
 export interface UpdateProductPayload {
   expectedUpdatedAt: string
+  images?: ProductEditImageInput[]
+  expectedGalleryRevision?: number
   name?: string
   sku?: string
   price?: number
