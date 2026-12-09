@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { clampRequestQuantity } from '@/lib/quantity'
+import { ProductUnitPrice } from '@/components/shared/ProductUnitPrice'
 import type { CreateRequestFormValues } from '@/lib/validators'
 import type { Product, ScannedProduct } from '@/types/product'
 
@@ -167,7 +168,8 @@ export function ProductCatalogRow({ product, selectedQuantity, onAdd, onQuantity
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-3 md:justify-end">
+      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3 border-t border-border pt-3 md:justify-end md:border-t-0 md:pt-0">
+        <ProductUnitPrice price={product.price} className="md:text-right" />
         {isSelected ? (
           <ProductQuantityControls
             quantity={selectedQuantity}
@@ -300,7 +302,8 @@ export function RequestTray({
                   Available: {availableQuantity}
                 </p>
 
-                <div className="mt-3 flex items-center justify-between gap-3">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+                  <ProductUnitPrice price={product?.price} />
                   <ProductQuantityControls
                     quantity={item.quantity}
                     maxQuantity={availableQuantity}

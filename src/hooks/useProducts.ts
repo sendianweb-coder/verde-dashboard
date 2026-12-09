@@ -6,7 +6,6 @@ import {
   deactivateProduct,
   getAllProducts,
   getProductById,
-  getProductEditFields,
   getProducts,
   getStockMovements,
   getWooCommerceSyncStatus,
@@ -37,7 +36,6 @@ export const productsQueryKeys = {
   paginatedList: (params?: GetProductsParams) => ['products', 'paginated-list', params] as const,
   detail: (id: string) => ['products', 'detail', id] as const,
   movements: (id: string) => ['products', 'movements', id] as const,
-  editFields: (id: string) => ['products', 'edit-fields', id] as const,
   syncStatus: ['products', 'sync-status', 'woocommerce'] as const,
 }
 
@@ -63,15 +61,6 @@ export function useProduct(id: string) {
     queryKey: productsQueryKeys.detail(id),
     queryFn: () => getProductById(id),
     enabled: Boolean(id),
-    staleTime: PRODUCTS_DETAIL_STALE_TIME,
-  })
-}
-
-export function useProductEditFields(id: string, enabled = true) {
-  return useQuery({
-    queryKey: productsQueryKeys.editFields(id),
-    queryFn: () => getProductEditFields(id),
-    enabled: Boolean(id) && enabled,
     staleTime: PRODUCTS_DETAIL_STALE_TIME,
   })
 }
@@ -134,7 +123,6 @@ export function useUpdateProduct() {
     onSuccess: (result, variables) => {
       queryClient.setQueryData(productsQueryKeys.detail(variables.id), result.product)
       void invalidateProductAndWorkbookCaches(queryClient)
-      void queryClient.invalidateQueries({ queryKey: productsQueryKeys.editFields(variables.id) })
     },
   })
 }

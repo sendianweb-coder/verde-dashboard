@@ -32,6 +32,7 @@ export interface ScannedProduct {
   name: string
   imageUrl: string | null
   unitOfMeasure: string | null
+  price?: ProductDecimal | null
   category: ProductCategoryRef | null
   totalQuantity: number
   reservedQuantity: number
@@ -75,7 +76,7 @@ export interface Product {
   slug: string | null
   description: string | null
   shortDescription: string | null
-  price?: ProductDecimal
+  price?: ProductDecimal | null
   regularPrice: ProductDecimal | null
   salePrice?: ProductDecimal | null
   costPrice?: ProductDecimal | null
@@ -258,10 +259,6 @@ export interface UpdateProductPayload {
   shippingClass?: string | null
   attributes?: ProductRecord | null
   meta?: ProductRecord | null
-}
-
-export interface ProductEditFields {
-  salePrice: ProductDecimal | null
 }
 
 export interface ProductWordPressSyncResult {

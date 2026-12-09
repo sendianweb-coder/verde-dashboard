@@ -22,6 +22,8 @@ const HEIGHT_OPTIONS = ['Up to 30 cm', '31–60 cm', '61–90 cm', '91–120 cm'
 
 interface CreateProductDialogProps {
   onCreate?: () => void
+  /** Store keepers create catalogue entries without prices or opening stock quantities. */
+  canEditPricing?: boolean
   children: React.ReactNode
 }
 
@@ -114,7 +116,7 @@ function SelectedImagePreview({
   )
 }
 
-export function CreateProductDialog({ onCreate, children }: CreateProductDialogProps) {
+export function CreateProductDialog({ onCreate, canEditPricing = true, children }: CreateProductDialogProps) {
   const [open, setOpen] = useState(false)
   const [selectedImages, setSelectedImages] = useState<SelectedImage[]>([])
   const [newImageUrl, setNewImageUrl] = useState('')
@@ -284,7 +286,6 @@ export function CreateProductDialog({ onCreate, children }: CreateProductDialogP
         variety: values.variety.trim() || undefined,
         grade: values.grade.trim() || undefined,
         supplierName: values.supplierName.trim() || undefined,
-        costPrice: values.costPrice,
         images: images.length ? images : undefined,
         substituteProductIds: values.substituteProductIds.length ? values.substituteProductIds : undefined,
       }
@@ -294,8 +295,13 @@ export function CreateProductDialog({ onCreate, children }: CreateProductDialogP
         sku: values.sku.trim(),
         categoryId: values.categoryId,
         unitOfMeasure: values.unitOfMeasure.trim(),
-        totalQuantity: values.totalQuantity,
-        regularPrice: values.regularPrice,
+        ...(canEditPricing
+          ? {
+              totalQuantity: values.totalQuantity,
+              regularPrice: values.regularPrice,
+              costPrice: values.costPrice,
+            }
+          : {}),
         published: values.published,
         featured: values.featured,
         catalogVisibility: values.catalogVisibility,
@@ -350,9 +356,11 @@ export function CreateProductDialog({ onCreate, children }: CreateProductDialogP
                     <SelectContent>{categoriesQuery.data?.map((category) => <SelectItem key={category.id} value={category.id}>{category.name}</SelectItem>)}</SelectContent>
                   </Select>
                 </FormField>
-                <FormField htmlFor="create-product-opening-stock" label="Opening quantity" error={errors.totalQuantity?.message}>
-                  <Input id="create-product-opening-stock" type="number" min="0" step="0.001" disabled={isBusy} aria-invalid={Boolean(errors.totalQuantity)} {...register('totalQuantity', { valueAsNumber: true })} />
-                </FormField>
+                {canEditPricing ? (
+                  <FormField htmlFor="create-product-opening-stock" label="Opening quantity" error={errors.totalQuantity?.message}>
+                    <Input id="create-product-opening-stock" type="number" min="0" step="0.001" disabled={isBusy} aria-invalid={Boolean(errors.totalQuantity)} {...register('totalQuantity', { valueAsNumber: true })} />
+                  </FormField>
+                ) : null}
                 <FormField htmlFor="create-product-unit" label="Unit of measure" error={errors.unitOfMeasure?.message}>
                   <Input id="create-product-unit" list="product-units" disabled={isBusy} {...register('unitOfMeasure')} />
                   <datalist id="product-units"><option value="Each" /><option value="Pot" /><option value="Tray" /><option value="Bag" /><option value="kg" /></datalist>
@@ -372,11 +380,15 @@ export function CreateProductDialog({ onCreate, children }: CreateProductDialogP
             </section>
 
             <section className="border-t border-border pt-6" aria-labelledby="commercial-heading">
-              <div className="mb-4"><h3 id="commercial-heading" className="text-base font-semibold text-text-primary">Commercial details</h3><p className="mt-1 text-sm text-text-secondary">Prices are in QAR. Supplier and substitutes are optional.</p></div>
+              <div className="mb-4"><h3 id="commercial-heading" className="text-base font-semibold text-text-primary">Commercial details</h3><p className="mt-1 text-sm text-text-secondary">{canEditPricing ? 'Prices are in QAR. ' : 'Prices are managed by administrators. '}Supplier and substitutes are optional.</p></div>
               <div className="grid gap-4 md:grid-cols-2">
                 <FormField htmlFor="create-product-supplier" label="Supplier (optional)" error={errors.supplierName?.message}><Input id="create-product-supplier" disabled={isBusy} {...register('supplierName')} /></FormField>
-                <FormField htmlFor="create-product-cost-price" label="Cost price (QAR, optional)" error={errors.costPrice?.message}><Input id="create-product-cost-price" type="number" min="0" step="0.01" placeholder="0.00" disabled={isBusy} {...register('costPrice', { setValueAs: parseOptionalNumberInput })} /></FormField>
-                <FormField htmlFor="create-product-selling-price" label="Selling price (QAR)" error={errors.regularPrice?.message}><Input id="create-product-selling-price" type="number" min="0" step="0.01" disabled={isBusy} aria-invalid={Boolean(errors.regularPrice)} {...register('regularPrice', { valueAsNumber: true })} /></FormField>
+                {canEditPricing ? (
+                  <>
+                    <FormField htmlFor="create-product-cost-price" label="Cost price (QAR, optional)" error={errors.costPrice?.message}><Input id="create-product-cost-price" type="number" min="0" step="0.01" placeholder="0.00" disabled={isBusy} {...register('costPrice', { setValueAs: parseOptionalNumberInput })} /></FormField>
+                    <FormField htmlFor="create-product-selling-price" label="Selling price (QAR)" error={errors.regularPrice?.message}><Input id="create-product-selling-price" type="number" min="0" step="0.01" disabled={isBusy} aria-invalid={Boolean(errors.regularPrice)} {...register('regularPrice', { valueAsNumber: true })} /></FormField>
+                  </>
+                ) : null}
                 <FormField htmlFor="create-product-substitutes" label="Substitute products (optional)" hint="Hold Ctrl or Command to select more than one product." error={errors.substituteProductIds?.message}>
                   <select id="create-product-substitutes" multiple value={substituteProductIds} disabled={isBusy} onChange={(event) => setValue('substituteProductIds', Array.from(event.target.selectedOptions, (option) => option.value), { shouldDirty: true, shouldValidate: true })} className="min-h-28 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600">
                     {products.map((product) => <option key={product.id} value={product.id}>{product.name} · {product.sku}</option>)}

@@ -20,6 +20,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { useChangePassword, useLogout } from '@/hooks/useAuth'
 import { getErrorMessage } from '@/lib/errors'
+import { isSuperAdmin } from '@/lib/roles'
 import { changePasswordSchema, type ChangePasswordFormValues } from '@/lib/validators'
 import { useAuthStore } from '@/store/authStore'
 
@@ -152,7 +153,7 @@ export function Topbar({ onOpenMobileNav }: TopbarProps) {
                 <p className="text-xs text-text-secondary">{user?.role ?? 'GUEST'}</p>
               </div>
               <DropdownMenuSeparator />
-              {user?.role === 'ADMIN' ? (
+              {isSuperAdmin(user?.role) ? (
                 <DropdownMenuItem className="cursor-pointer text-text-primary" onSelect={() => navigate('/admin/settings/general')}>
                   <Settings className="h-4 w-4 text-text-secondary" />
                   Settings

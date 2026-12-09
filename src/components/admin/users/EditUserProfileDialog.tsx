@@ -7,15 +7,18 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input'
 import { useUpdateUser } from '@/hooks/useUsers'
 import { getErrorMessage } from '@/lib/errors'
+import { assignableRoles } from '@/lib/roles'
+import { useAuthStore } from '@/store/authStore'
 import type { UserRole } from '@/types/auth'
 import type { User } from '@/types/user'
 
-const roleOptions: Array<{ value: UserRole; label: string }> = [
-  { value: 'ADMIN', label: 'Admin' },
-  { value: 'STORE_KEEPER', label: 'Store keeper' },
-  { value: 'EMPLOYEE', label: 'Employee' },
-  { value: 'ACCOUNTANT', label: 'Accountant' },
-]
+const roleLabels: Record<UserRole, string> = {
+  SUPER_ADMIN: 'Super admin',
+  ADMIN: 'Admin',
+  STORE_KEEPER: 'Store keeper',
+  EMPLOYEE: 'Employee',
+  ACCOUNTANT: 'Accountant',
+}
 
 interface EditUserProfileDialogProps {
   open: boolean
@@ -31,6 +34,8 @@ interface ProfileFormProps {
 // Mounted only while the dialog is open, so field state starts from the current profile.
 function ProfileForm({ profile, onClose }: ProfileFormProps) {
   const updateUserMutation = useUpdateUser()
+  const actorRole = useAuthStore((state) => state.user?.role)
+  const roleOptions = [...new Set([profile.role, ...assignableRoles(actorRole)])]
   const [name, setName] = useState(profile.name)
   const [email, setEmail] = useState(profile.email)
   const [role, setRole] = useState<UserRole>(profile.role)
@@ -102,8 +107,8 @@ function ProfileForm({ profile, onClose }: ProfileFormProps) {
             onChange={(event) => setRole(event.target.value as UserRole)}
           >
             {roleOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
+              <option key={option} value={option}>
+                {roleLabels[option]}
               </option>
             ))}
           </select>

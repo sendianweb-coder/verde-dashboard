@@ -13,11 +13,13 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { useAdjustStock, useProduct, useProductEditFields, useProductMovements } from '@/hooks/useProducts'
+import { useAdjustStock, useProduct, useProductMovements } from '@/hooks/useProducts'
 import { getErrorMessage } from '@/lib/errors'
+import { hasAdminPowers } from '@/lib/roles'
 import { filterMovements, movementsCsv, stockAdjustmentError, stockAllocation, type MovementFilter } from '@/lib/productDetail/helpers'
 import { subtractQuantities } from '@/lib/quantity'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/store/authStore'
 import type { Product, ProductDecimal, StockMovement } from '@/types/product'
 
 interface ProductDetailPageProps {
@@ -76,6 +78,7 @@ function getProductAttributes(product: Product) {
 
 export function ProductDetailPage({ backPath, requestPath, showStockAdjustment = false, canEdit = false, canEditCosting = false }: ProductDetailPageProps) {
   const { id = '' } = useParams()
+  const role = useAuthStore((state) => state.user?.role)
   const [delta, setDelta] = useState('')
   const [imageOpen, setImageOpen] = useState(false)
   const [zoom, setZoom] = useState(ZOOM_MIN)
@@ -103,7 +106,6 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
   const [costingOpen, setCostingOpen] = useState(false)
 
   const productQuery = useProduct(id)
-  const editFieldsQuery = useProductEditFields(id, canEdit)
   const movementsQuery = useProductMovements(id)
   const adjustStockMutation = useAdjustStock()
   const movements = useMemo(() => filterMovements(movementsQuery.data ?? [], search, movementFilter), [movementsQuery.data, search, movementFilter])
@@ -157,7 +159,7 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
   const attributes = getProductAttributes(product)
   const publishingDetails = [
     { label: 'Regular price', value: formatPrice(product.regularPrice) },
-    ...(canEdit ? [{ label: 'Sale price', value: editFieldsQuery.data ? formatPrice(editFieldsQuery.data.salePrice) : editFieldsQuery.isError ? 'Unavailable' : 'Loading…' }] : []),
+    { label: 'Sale price', value: formatPrice(product.salePrice) },
     { label: 'Active', value: product.isActive ? 'Yes' : 'No' },
     { label: 'Published', value: product.published ? 'Yes' : 'No' },
     { label: 'Featured', value: product.featured ? 'Yes' : 'No' },
@@ -186,7 +188,7 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
   const allocation = stockAllocation(product.totalQuantity, product.reservedQuantity, product.availableQuantity)
   const tabs = [['overview', 'Overview'], ['specifications', 'Specifications'], ['pricing', 'Pricing & catalog'], ['activity', 'Activity'], ['requests', 'Related requests']]
   const validationError = stockAdjustmentError(delta, note, product.totalQuantity, product.reservedQuantity)
-  const canViewCosting = product.costPrice !== undefined || product.sellingPrice !== undefined || Boolean(product.costMethod)
+  const canViewCosting = hasAdminPowers(role) && (product.costPrice !== undefined || product.sellingPrice !== undefined || Boolean(product.costMethod))
 
   const exportMovements = () => {
     const url = URL.createObjectURL(new Blob(['\uFEFF', movementsCsv(movements)], { type: 'text/csv;charset=utf-8;' }))
@@ -336,7 +338,7 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
         </DialogContent>
       </Dialog> : null}
 
-      {canEdit && editProductId ? <EditProductDialog open productId={editProductId} onOpenChange={(open) => { if (!open) setEditProductId(null) }} /> : null}
+      {canEdit && editProductId ? <EditProductDialog open canEditPricing={canEditCosting} productId={editProductId} onOpenChange={(open) => { if (!open) setEditProductId(null) }} /> : null}
       {canEditCosting ? <ProductCostingDialog product={product} open={costingOpen} onOpenChange={setCostingOpen} /> : null}
 
       <section id="product-movement-history" className="scroll-mt-5">

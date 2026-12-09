@@ -6,6 +6,7 @@ import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { useSSE } from '@/hooks/useSSE'
 import { useRuntimeSettings } from '@/hooks/useSettings'
 import { setRuntimePreferences } from '@/lib/runtimePreferences'
+import { hasAdminPowers } from '@/lib/roles'
 import { useAuthStore } from '@/store/authStore'
 
 import { Sidebar } from './Sidebar'
@@ -22,7 +23,7 @@ export function AppShell() {
     return () => setRuntimePreferences(undefined)
   }, [runtime.data])
 
-  useSSE(sseEnabled && (role === 'ADMIN' || role === 'STORE_KEEPER' || role === 'EMPLOYEE'), userId, role)
+  useSSE(sseEnabled && (hasAdminPowers(role) || role === 'STORE_KEEPER' || role === 'EMPLOYEE'), userId, role)
 
   return (
     <div className="min-h-screen bg-page lg:flex">

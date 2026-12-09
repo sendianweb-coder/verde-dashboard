@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useCategories } from '@/hooks/useCategories'
-import { useProduct, useProductEditFields, useRetryProductWordPressSync, useUpdateProduct, useVerifyProductGallery } from '@/hooks/useProducts'
+import { useProduct, useRetryProductWordPressSync, useUpdateProduct, useVerifyProductGallery } from '@/hooks/useProducts'
 import { useUploadGalleryImage } from '@/hooks/useInventoryWorkbook'
 import { getErrorMessage } from '@/lib/errors'
 import { buildUpdateProductPayload, getFirstInvalidProductField, getProductEditDefaults, getProductEditSection, hasProductChanges, parseOptionalNumberInput, productEditSections, validateProductImage, type ProductEditSection } from '@/lib/productEdit'
@@ -23,16 +23,22 @@ import type { Product } from '@/types/product'
 interface EditProductDialogProps {
   open: boolean
   productId: string
+  /** Store keepers edit catalogue fields but never prices. */
+  canEditPricing?: boolean
   onOpenChange: (open: boolean) => void
 }
 const sectionIcons = [Box, Image, Info, Package, Tag, Settings]
 const controlClass = 'flex min-h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600 disabled:opacity-50'
+const formatPrice = (value: number | string | null | undefined) => {
+  if (value === null || value === undefined) return '—'
+  const price = Number(value)
+  return Number.isFinite(price) ? `QAR ${price.toFixed(2)}` : '—'
+}
 const errorCode = (error: unknown) => typeof error === 'object' && error !== null && 'response' in error
   ? (error as { response?: { data?: { code?: string } } }).response?.data?.code : undefined
 
-export function EditProductDialog({ open, productId, onOpenChange }: EditProductDialogProps) {
+export function EditProductDialog({ open, productId, canEditPricing = true, onOpenChange }: EditProductDialogProps) {
   const productQuery = useProduct(productId)
-  const editFieldsQuery = useProductEditFields(productId, open)
   const categoriesQuery = useCategories()
   const updateMutation = useUpdateProduct()
   const uploadMutation = useUploadGalleryImage()
@@ -100,13 +106,13 @@ export function EditProductDialog({ open, productId, onOpenChange }: EditProduct
       reset()
       return
     }
-    if (initialized.current || productQuery.isFetching || editFieldsQuery.isFetching || categoriesQuery.isLoading || !productQuery.data || !editFieldsQuery.data || !categoriesQuery.data) return
-    const initialValues = getProductEditDefaults(productQuery.data, editFieldsQuery.data.salePrice)
+    if (initialized.current || productQuery.isFetching || categoriesQuery.isLoading || !productQuery.data || !categoriesQuery.data) return
+    const initialValues = getProductEditDefaults(productQuery.data, productQuery.data.salePrice ?? null)
     reset(initialValues)
     setDefaults(initialValues)
     resetGallery(productQuery.data)
     initialized.current = true
-  }, [open, productQuery.data, productQuery.isFetching, editFieldsQuery.data, editFieldsQuery.isFetching, categoriesQuery.data, categoriesQuery.isLoading, reset])
+  }, [open, productQuery.data, productQuery.isFetching, categoriesQuery.data, categoriesQuery.isLoading, reset])
 
   const currentUpdatedAt = productQuery.data?.updatedAt
   useEffect(() => {
@@ -255,12 +261,12 @@ export function EditProductDialog({ open, productId, onOpenChange }: EditProduct
   }
   const reloadLatest = async () => {
     setReloadError(null)
-    const [latestProduct, latestFields] = await Promise.all([productQuery.refetch(), editFieldsQuery.refetch()])
-    if (latestProduct.isError || latestFields.isError || !latestProduct.data || !latestFields.data) {
-      setReloadError(getErrorMessage(latestProduct.error ?? latestFields.error, { context: 'load' }))
+    const latestProduct = await productQuery.refetch()
+    if (latestProduct.isError || !latestProduct.data) {
+      setReloadError(getErrorMessage(latestProduct.error, { context: 'load' }))
       throw new Error('Unable to reload the latest product.')
     }
-    const fresh = getProductEditDefaults(latestProduct.data, latestFields.data.salePrice)
+    const fresh = getProductEditDefaults(latestProduct.data, latestProduct.data.salePrice ?? null)
     reset(fresh)
     setDefaults(fresh)
     resetGallery(latestProduct.data)
@@ -282,8 +288,8 @@ export function EditProductDialog({ open, productId, onOpenChange }: EditProduct
   const activeSection = productEditSections.find((entry) => entry.id === section)!
   const invalidSections = new Set(Object.keys(errors).map(getProductEditSection))
   if (uploadError || Object.values(uploadErrors).some(Boolean)) invalidSections.add('images')
-  const isLoading = !defaults && (productQuery.isLoading || productQuery.isFetching || editFieldsQuery.isLoading || editFieldsQuery.isFetching || categoriesQuery.isLoading)
-  const loadError = !defaults ? productQuery.error ?? editFieldsQuery.error ?? categoriesQuery.error : null
+  const isLoading = !defaults && (productQuery.isLoading || productQuery.isFetching || categoriesQuery.isLoading)
+  const loadError = !defaults ? productQuery.error ?? categoriesQuery.error : null
   const panelClass = 'space-y-5 [&[hidden]]:hidden'
 
   return <>
@@ -292,7 +298,7 @@ export function EditProductDialog({ open, productId, onOpenChange }: EditProduct
         <div className="shrink-0 border-b border-border px-5 py-4 pr-12 sm:px-6">
           <DialogHeader><DialogTitle className="text-xl">Edit product</DialogTitle><DialogDescription className="break-words">{productQuery.data ? `${productQuery.data.name} · ${productQuery.data.sku}` : 'Loading product details…'}</DialogDescription></DialogHeader>
         </div>
-        {isLoading ? <p className="p-6 text-sm text-text-secondary" role="status">Loading product details…</p> : loadError ? <div className="space-y-3 p-6"><p role="alert" className="text-sm text-error">{getErrorMessage(loadError, { context: 'load' })}</p><Button variant="secondary" onClick={() => { void productQuery.refetch(); void editFieldsQuery.refetch(); void categoriesQuery.refetch() }}>Retry loading</Button></div> : defaults && productQuery.data && categoriesQuery.data ? (
+        {isLoading ? <p className="p-6 text-sm text-text-secondary" role="status">Loading product details…</p> : loadError ? <div className="space-y-3 p-6"><p role="alert" className="text-sm text-error">{getErrorMessage(loadError, { context: 'load' })}</p><Button variant="secondary" onClick={() => { void productQuery.refetch(); void categoriesQuery.refetch() }}>Retry loading</Button></div> : defaults && productQuery.data && categoriesQuery.data ? (
           <form className="flex min-h-0 flex-1 flex-col" onSubmit={handleSubmit(submit, onInvalid)} noValidate aria-busy={isSaving}>
             <div className="flex min-h-0 flex-1 flex-col md:flex-row">
               <aside className="shrink-0 border-b border-border bg-background px-4 py-3 md:flex md:w-56 md:flex-col md:border-b-0 md:border-r md:p-3">
@@ -323,8 +329,19 @@ export function EditProductDialog({ open, productId, onOpenChange }: EditProduct
                   <div className="border-t border-border pt-5"><h4 className="mb-4 text-sm font-semibold">Dimensions</h4><div className="grid gap-4 sm:grid-cols-2">{renderField('weightKg', 'Weight (kg)', 'measurement', 'Leave blank to clear; positive values only.')}{renderField('lengthCm', 'Length (cm)', 'measurement', 'Leave blank to clear; positive values only.')}{renderField('widthCm', 'Width (cm)', 'measurement', 'Leave blank to clear; positive values only.')}{renderField('heightCm', 'Height (cm)', 'measurement', 'Leave blank to clear; positive values only.')}</div></div>
                 </section>
                 <section id="edit-panel-pricing" hidden={section !== 'pricing'} className={panelClass} aria-label="Pricing and inventory">
-                  <div className="grid gap-4 sm:grid-cols-2">{renderField('regularPrice', 'Regular price (QAR)', 'money')}{renderField('salePrice', 'Sale price (QAR)', 'money', 'Leave blank to clear the sale price.')}</div>
-                  <div className="border-t border-border pt-5"><h4 className="mb-4 text-sm font-semibold">Stock snapshot</h4><dl className="grid grid-cols-3 gap-3 rounded-lg border border-border bg-background p-4 text-sm">{([['Total', productQuery.data.totalQuantity], ['Reserved', productQuery.data.reservedQuantity], ['Available', productQuery.data.availableQuantity]] as const).map(([label, value]) => <div key={label}><dt className="text-xs text-text-secondary">{label}</dt><dd className="mt-1 text-lg font-semibold tabular-nums">{value}</dd></div>)}</dl><p className="mt-3 text-xs text-text-secondary">Use the separate Adjust stock workflow to change quantities. Costing is also managed separately.</p></div>
+                  {canEditPricing ? (
+                    <div className="grid gap-4 sm:grid-cols-2">{renderField('regularPrice', 'Regular price (QAR)', 'money')}{renderField('salePrice', 'Sale price (QAR)', 'money', 'Leave blank to clear the sale price.')}</div>
+                  ) : (
+                    <div className="rounded-lg border border-border bg-background p-4">
+                      <h4 className="text-sm font-semibold">Prices</h4>
+                      <p className="mt-1 text-xs text-text-secondary">Prices are managed by administrators and cannot be edited here.</p>
+                      <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+                        <div><dt className="text-xs text-text-secondary">Regular price</dt><dd className="mt-0.5 font-medium tabular-nums">{formatPrice(productQuery.data.regularPrice)}</dd></div>
+                        <div><dt className="text-xs text-text-secondary">Sale price</dt><dd className="mt-0.5 font-medium tabular-nums">{formatPrice(productQuery.data.salePrice)}</dd></div>
+                      </dl>
+                    </div>
+                  )}
+                  <div className="border-t border-border pt-5"><h4 className="mb-4 text-sm font-semibold">Stock snapshot</h4><dl className="grid grid-cols-3 gap-3 rounded-lg border border-border bg-background p-4 text-sm">{([['Total', productQuery.data.totalQuantity], ['Reserved', productQuery.data.reservedQuantity], ['Available', productQuery.data.availableQuantity]] as const).map(([label, value]) => <div key={label}><dt className="text-xs text-text-secondary">{label}</dt><dd className="mt-1 text-lg font-semibold tabular-nums">{value}</dd></div>)}</dl><p className="mt-3 text-xs text-text-secondary">{canEditPricing ? 'Use the separate Adjust stock workflow to change quantities. Costing is also managed separately.' : 'Stock quantities and costing can only be changed by authorized administrators.'}</p></div>
                   <div className="grid gap-4 sm:grid-cols-2">{renderField('lowStockAmount', 'Low-stock threshold', 'number', 'Leave blank to use the default threshold.')}{renderCheck('backordersAllowed', 'Allow backorders')}</div>
                 </section>
                 <section id="edit-panel-catalog" hidden={section !== 'catalog'} className={panelClass} aria-label="Catalog and publishing">

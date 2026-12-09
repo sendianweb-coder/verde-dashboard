@@ -2,6 +2,7 @@ import { ImageOff, X, ZoomIn } from 'lucide-react'
 import { useState, type ReactElement } from 'react'
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { ProductUnitPrice } from '@/components/shared/ProductUnitPrice'
 import { useProduct } from '@/hooks/useProducts'
 import { getErrorMessage } from '@/lib/errors'
 import type { Product, ProductDecimal } from '@/types/product'
@@ -9,15 +10,6 @@ import type { Product, ProductDecimal } from '@/types/product'
 interface ProductDetailsDialogProps {
   productId: string
   trigger: ReactElement
-}
-
-function formatPrice(value: ProductDecimal | null | undefined) {
-  if (value === null || value === undefined) {
-    return null
-  }
-
-  const price = Number(value)
-  return Number.isFinite(price) ? `QAR ${price.toFixed(2)}` : null
 }
 
 function formatMeasurement(value: ProductDecimal | null | undefined, unit: string) {
@@ -143,10 +135,6 @@ function ProductImageGallery({ product }: { product: Product }) {
 }
 
 function ProductDetailsContent({ product }: { product: Product }) {
-  const prices = [
-    { label: 'Selling price', value: formatPrice(product.sellingPrice) },
-    { label: 'Regular price', value: formatPrice(product.regularPrice) },
-  ].filter((price): price is { label: string; value: string } => price.value !== null)
   const specs = getProductSpecs(product)
   const description = product.description?.trim()
   const shortDescription = product.shortDescription?.trim()
@@ -161,17 +149,8 @@ function ProductDetailsContent({ product }: { product: Product }) {
             <h2 className="mt-1 text-lg font-semibold text-text-primary">{product.name}</h2>
           </div>
           <div className="rounded-lg border border-border bg-background p-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-text-secondary">Pricing</h3>
-            {prices.length > 0 ? (
-              <dl className="mt-3 space-y-3">
-                {prices.map((price) => (
-                  <div key={price.label} className="flex items-center justify-between gap-3">
-                    <dt className="text-sm text-text-secondary">{price.label}</dt>
-                    <dd className="text-sm font-semibold tabular-nums text-text-primary">{price.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            ) : <p className="mt-2 text-sm text-text-muted">Price not available.</p>}
+            <ProductUnitPrice price={product.price} />
+            <p className="mt-2 text-xs text-text-secondary">Current catalogue price for one unit, not the total for the requested quantity.</p>
           </div>
         </div>
       </div>

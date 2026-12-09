@@ -1,4 +1,5 @@
 import { isValidQuantity, MAX_QUANTITY } from '../../lib/quantity.ts'
+import type { UserRole } from '../../types/auth.ts'
 import type {
   CreateInventoryGridProductBody,
   InventoryWorkbookChangesResponse,
@@ -68,6 +69,14 @@ const MAX_SKU_LENGTH = 128
 const DECIMAL_SCALES: Partial<Record<InventoryWorkbookWritableField, number>> = { price: 2, salePrice: 2, costPrice: 4, totalQuantity: 3 }
 
 const isBlank = (value: unknown) => value === undefined || value === null || (typeof value === 'string' && value.trim() === '')
+
+/** Store keepers maintain catalogue fields; prices and stock quantities stay with administrators. */
+export const storeKeeperRestrictedInventoryFields = new Set<InventoryWorkbookWritableField>([
+  'price',
+  'salePrice',
+  'costPrice',
+  'totalQuantity',
+])
 
 export const rowKey = (sheetId: string, rowIndex: number) => `${sheetId}:${rowIndex}`
 
@@ -152,12 +161,22 @@ export const validateInventoryField = (field: InventoryWorkbookWritableField, ra
   return { valid: true, value: rawValue as InventoryGridCellValue }
 }
 
-export const buildInventoryGridSession = (response: InventoryWorkbookResponse): InventoryGridSession => {
+export const buildInventoryGridSession = (response: InventoryWorkbookResponse, role?: UserRole | null): InventoryGridSession => {
   const rows: InventoryGridRow[] = []
   const baseline = new Map<string, InventoryGridBaselineRow>()
   const writableColumnsBySheet = new Map<string, Set<InventoryWorkbookWritableField>>()
+  const restrictedFields = role === 'STORE_KEEPER' ? storeKeeperRestrictedInventoryFields : null
 
-  const sheets = [...response.metadata.sheets].sort((left, right) => response.workbook.sheetOrder.indexOf(left.sheetId) - response.workbook.sheetOrder.indexOf(right.sheetId))
+  const sheets = [...response.metadata.sheets]
+    .sort((left, right) => response.workbook.sheetOrder.indexOf(left.sheetId) - response.workbook.sheetOrder.indexOf(right.sheetId))
+    .map((sheetMetadata) => restrictedFields
+      ? {
+          ...sheetMetadata,
+          columns: sheetMetadata.columns.map((column) => restrictedFields.has(column.key as InventoryWorkbookWritableField)
+            ? { ...column, readOnly: true }
+            : column),
+        }
+      : sheetMetadata)
   for (const sheetMetadata of sheets) {
     const writableColumns = new Set<InventoryWorkbookWritableField>()
     const updatedAtColumn = sheetMetadata.columns.find((column) => column.key === 'updatedAt')

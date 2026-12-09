@@ -6,6 +6,10 @@
 import type { ProjectActivityKind, ProjectActivityRow } from '@/types/projectHub'
 import type { UserRole } from '@/types/auth'
 
+/** ADMIN and SUPER_ADMIN share the admin route tree. Kept inline so this module
+ * stays free of runtime imports (src/lib/projectHub.test.mjs loads it directly). */
+const hasAdminRoutes = (role: UserRole | null | undefined) => role === 'ADMIN' || role === 'SUPER_ADMIN'
+
 export type ActivityDirection = 'in' | 'out'
 
 export type ActivityDirectionRow = Pick<ProjectActivityRow, 'kind' | 'fromProjectId' | 'toProjectId' | 'orderId'>
@@ -47,6 +51,7 @@ export function activityCounterpart(row: ActivityCounterpartRow, projectId: stri
 
 /** Route trees with a request detail page; ACCOUNTANT has none and keeps plain text. */
 const REQUEST_ROLE_BASE: Record<UserRole, string | null> = {
+  SUPER_ADMIN: '/admin',
   ADMIN: '/admin',
   STORE_KEEPER: '/store-keeper',
   EMPLOYEE: '/employee',
@@ -59,7 +64,7 @@ export function canLinkRequest(role: UserRole | null | undefined): boolean {
 }
 
 export function canLinkOrder(role: UserRole | null | undefined): boolean {
-  return role === 'ADMIN'
+  return hasAdminRoutes(role)
 }
 
 /** Role-safe request detail path for the signed-in role, or null when no route exists. */
@@ -70,5 +75,5 @@ export function activityRequestRoute(role: UserRole | null | undefined, requestI
 
 /** Role-safe order detail path, or null when the role has no order detail route. */
 export function activityOrderRoute(role: UserRole | null | undefined, orderId: string): string | null {
-  return role === 'ADMIN' ? `/admin/orders/${orderId}` : null
+  return hasAdminRoutes(role) ? `/admin/orders/${orderId}` : null
 }

@@ -28,7 +28,9 @@ import {
   useWooCommerceSyncStatus,
 } from '@/hooks/useProducts'
 import { getErrorMessage } from '@/lib/errors'
+import { hasAdminPowers } from '@/lib/roles'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/store/authStore'
 import type { Product, ProductStockStatus } from '@/types/product'
 
 type ProductStockFilter = 'all' | ProductStockStatus
@@ -117,6 +119,9 @@ interface ProductsManagementPageProps {
 
 export function ProductsManagementPage({ routePrefix }: ProductsManagementPageProps) {
   const navigate = useNavigate()
+  const role = useAuthStore((state) => state.user?.role)
+  // Cost data is ADMIN/SUPER_ADMIN only; everyone else still sees the catalogue price.
+  const canViewCost = hasAdminPowers(role)
   const productPath = routePrefix === 'admin' ? '/admin/products' : '/store-keeper/products'
   const inventoryGridPath = routePrefix === 'admin' ? '/admin/inventory-grid' : '/store-keeper/inventory-grid'
   const isAdmin = routePrefix === 'admin'
@@ -234,6 +239,17 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
         header: 'Price',
         cell: ({ row }) => <span className="text-sm tabular-nums text-text-secondary">{formatPrice(row.original.regularPrice)}</span>,
       },
+      ...(canViewCost
+        ? [
+            {
+              id: 'costPrice',
+              header: 'Cost price',
+              cell: ({ row }: { row: { original: Product } }) => (
+                <span className="text-sm tabular-nums text-text-secondary">{formatPrice(row.original.costPrice)}</span>
+              ),
+            } satisfies ColumnDef<Product>,
+          ]
+        : []),
       {
         id: 'actions',
         cell: ({ row }) => (
@@ -271,7 +287,7 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
         ),
       },
     ],
-    [productPath],
+    [canViewCost, productPath],
   )
 
   return (
@@ -287,7 +303,7 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
                 Inventory Excel
               </Link>
             </Button>
-            <Button
+            {canViewCost ? <Button
               type="button"
               variant="secondary"
               disabled={isSyncActionDisabled}
@@ -295,8 +311,8 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
             >
               <RefreshCw className={cn('size-4', syncWooCommerceMutation.isPending && 'animate-spin')} />
               {syncWooCommerceMutation.isPending ? 'Syncing...' : 'Sync WooCommerce'}
-            </Button>
-            <CreateProductDialog onCreate={() => productsQuery.refetch()}>
+            </Button> : null}
+            <CreateProductDialog canEditPricing={canViewCost} onCreate={() => productsQuery.refetch()}>
               <Button type="button">Create Product</Button>
             </CreateProductDialog>
           </div>
@@ -421,7 +437,7 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
       />
 
       {productToEdit ? (
-        <EditProductDialog open productId={productToEdit} onOpenChange={(open) => { if (!open) setProductToEdit(null) }} />
+        <EditProductDialog open canEditPricing={canViewCost} productId={productToEdit} onOpenChange={(open) => { if (!open) setProductToEdit(null) }} />
       ) : null}
 
       <ConfirmDialog

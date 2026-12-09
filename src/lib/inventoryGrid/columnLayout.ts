@@ -1,6 +1,10 @@
 import type { InventoryWorkbookColumnMetadata } from '@/types/inventoryWorkbook'
 import type { UserRole } from '@/types/auth'
 
+/** Cost data is visible to ADMIN and SUPER_ADMIN. Kept inline so this module stays
+ * free of runtime imports (src/lib/inventoryGrid/gridAdapter.test.ts loads it directly). */
+const hasAdminCostVisibility = (role: UserRole | null | undefined) => role === 'ADMIN' || role === 'SUPER_ADMIN'
+
 export const INVENTORY_COLUMN_LAYOUT_VERSION = 2
 const LEGACY_INVENTORY_COLUMN_LAYOUT_VERSION = 1
 
@@ -43,8 +47,8 @@ export const isInventoryColumnAlwaysVisible = (column: InventoryWorkbookColumnMe
 export const getAvailableInventoryColumns = (columns: readonly InventoryWorkbookColumnMetadata[], role: UserRole | null | undefined) =>
   columns.filter((column) => {
     if (!isInventoryDataColumn(column)) return false
-    if (column.minimumRole && column.minimumRole !== role) return false
-    if (column.key === 'costPrice' && role !== 'ADMIN') return false
+    if (column.minimumRole && column.minimumRole !== role && !(column.minimumRole === 'ADMIN' && hasAdminCostVisibility(role))) return false
+    if (column.key === 'costPrice' && !hasAdminCostVisibility(role)) return false
     return true
   })
 

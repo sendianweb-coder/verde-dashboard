@@ -5,6 +5,7 @@ import { AdminAuditLogPage } from '@/pages/admin/AuditLogPage'
 import { AdminDashboardPage } from '@/pages/admin/DashboardPage'
 import { AdminNewRequestPage } from '@/pages/admin/NewRequestPage'
 import { AdminOrdersPage } from '@/pages/admin/OrdersPage'
+import { WebsiteOrderDetailPage } from '@/pages/shared/WebsiteOrderDetailPage'
 import { AdminProductDetailPage } from '@/pages/admin/ProductDetailPage'
 import { AdminProjectDetailPage } from '@/pages/admin/ProjectDetailPage'
 import { AdminProductsPage } from '@/pages/admin/ProductsPage'
@@ -60,9 +61,8 @@ export const router = createBrowserRouter([
         errorElement: <RouteErrorFallback />,
         children: [
           {
-            // Accounts workspace: full access for ADMIN/ACCOUNTANT; STORE_KEEPER read-only.
-            // Pages hide mutating actions for STORE_KEEPER; the API remains the source of truth.
-            element: <ProtectedRoute allowRoles={['ADMIN', 'ACCOUNTANT', 'STORE_KEEPER']} />,
+            // Accounts workspace: full access for ADMIN/ACCOUNTANT; the API remains the source of truth.
+            element: <ProtectedRoute allowRoles={['ADMIN', 'ACCOUNTANT']} />,
             errorElement: <RouteErrorFallback />,
             children: [
               {
@@ -98,7 +98,15 @@ export const router = createBrowserRouter([
               { path: '/admin/requests', element: <AdminRequestsPage /> },
               { path: '/admin/requests/:id', element: <AdminRequestDetailPage /> },
               { path: '/admin/orders', element: <AdminOrdersPage /> },
+              { path: '/admin/orders/:id', element: <WebsiteOrderDetailPage /> },
               { path: '/admin/audit', element: <AdminAuditLogPage /> },
+            ],
+          },
+          {
+            // Settings are SUPER_ADMIN only; ADMIN keeps ordinary admin rights without them.
+            element: <ProtectedRoute allowRoles={['SUPER_ADMIN']} />,
+            errorElement: <RouteErrorFallback />,
+            children: [
               { path: '/admin/settings', element: <Navigate to="/admin/settings/general" replace /> },
               { path: '/admin/settings/:section', element: <SettingsPage /> },
             ],
@@ -117,6 +125,7 @@ export const router = createBrowserRouter([
               { path: '/store-keeper/products/:id', element: <StoreKeeperProductDetailPage /> },
               { path: '/store-keeper/inventory/:id', element: <StoreKeeperProductDetailPage /> },
               { path: '/store-keeper/orders', element: <StoreKeeperOrdersPage /> },
+              { path: '/store-keeper/orders/:id', element: <WebsiteOrderDetailPage /> },
             ],
           },
           {

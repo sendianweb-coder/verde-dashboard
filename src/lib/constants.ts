@@ -26,6 +26,19 @@ export interface NavItem {
 }
 
 export const NAV_ITEMS: Record<UserRole, NavItem[]> = {
+  // Super admins use the admin workspace and add the security monitor there.
+  SUPER_ADMIN: [
+    { label: 'Dashboard', path: '/admin/dashboard', icon: Home },
+    { label: 'Users', path: '/admin/users', icon: Users },
+    { label: 'Products', path: '/admin/products', icon: Package },
+    { label: 'Inventory Grid', path: '/admin/inventory-grid', icon: Boxes },
+    { label: 'Projects', path: '/admin/projects', icon: FolderKanban },
+    { label: 'New Request', path: '/admin/requests/new', icon: PlusCircle },
+    { label: 'Requests', path: '/admin/requests', icon: ClipboardList, inactivePaths: ['/admin/requests/new'] },
+    { label: 'Orders', path: '/admin/orders', icon: Receipt },
+    { label: 'Accounts', path: '/accounts', icon: Landmark },
+    { label: 'Audit Log', path: '/admin/audit', icon: ShieldCheck },
+  ],
   ADMIN: [
     { label: 'Dashboard', path: '/admin/dashboard', icon: Home },
     { label: 'Users', path: '/admin/users', icon: Users },
@@ -45,8 +58,6 @@ export const NAV_ITEMS: Record<UserRole, NavItem[]> = {
     { label: 'Products', path: '/store-keeper/inventory', icon: Package },
     { label: 'Inventory Grid', path: '/store-keeper/inventory-grid', icon: Boxes },
     { label: 'Orders', path: '/store-keeper/orders', icon: Receipt },
-    { label: 'Accounts Ledger', path: '/accounts/ledger', icon: BookOpen },
-    { label: 'Accounts Invoices', path: '/accounts/invoices', icon: Receipt },
   ],
   EMPLOYEE: [
     { label: 'Dashboard', path: '/employee/dashboard', icon: Home },

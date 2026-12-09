@@ -1,7 +1,7 @@
 import type { ColumnDef } from '@tanstack/react-table'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Calendar, CircleDot, Eye, EyeOff, Filter, KeyRound, MoreHorizontal, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -26,6 +26,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { useCreateUser, useDeleteUser, useResetUserPassword, useUsers } from '@/hooks/useUsers'
 import { getErrorMessage } from '@/lib/errors'
+import { assignableRoles, isSuperAdmin } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 import {
   createUserSchema,
@@ -33,12 +34,14 @@ import {
   type CreateUserFormValues,
   type ResetUserPasswordFormValues,
 } from '@/lib/validators'
+import { useAuthStore } from '@/store/authStore'
 import type { User } from '@/types/user'
 
 type UserStatusFilter = 'all' | 'active' | 'inactive'
 type UserDateFilter = 'all' | 'today' | 'yesterday' | 'last7days' | 'last30days'
 
 const roleLabels: Record<User['role'], string> = {
+  SUPER_ADMIN: 'Super Admin',
   ADMIN: 'Admin',
   STORE_KEEPER: 'Store Keeper',
   EMPLOYEE: 'Employee',
@@ -46,6 +49,7 @@ const roleLabels: Record<User['role'], string> = {
 }
 
 const roleStyles: Record<User['role'], string> = {
+  SUPER_ADMIN: 'bg-brand-100 text-brand-700',
   ADMIN: 'bg-approved-bg text-approved-text',
   STORE_KEEPER: 'bg-picked-up-bg text-picked-up-text',
   EMPLOYEE: 'bg-surface text-text-secondary',
@@ -159,6 +163,11 @@ export function AdminUsersPage() {
   const [showResetPassword, setShowResetPassword] = useState(false)
   const [showResetPasswordConfirm, setShowResetPasswordConfirm] = useState(false)
   const usersQuery = useUsers()
+  const currentUserRole = useAuthStore((state) => state.user?.role)
+  // The server refuses these anyway; hiding them keeps an admin from starting a
+  // request that can only fail.
+  const canManageUser = useCallback((user: User) => isSuperAdmin(currentUserRole) || user.role !== 'SUPER_ADMIN', [currentUserRole])
+  const createUserRoleOptions = assignableRoles(currentUserRole)
   const createUserMutation = useCreateUser()
   const deleteUserMutation = useDeleteUser()
   const resetPasswordMutation = useResetUserPassword()
@@ -291,14 +300,14 @@ export function AdminUsersPage() {
                 <Eye className="size-4" />
                 View profile
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setUserPendingPasswordReset(row.original)}>
+              <DropdownMenuItem onSelect={() => setUserPendingPasswordReset(row.original)} disabled={!canManageUser(row.original)}>
                 <KeyRound className="size-4" />
                 Reset password
               </DropdownMenuItem>
               {row.original.isActive ? (
                 <>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem className="text-error focus:text-error" onSelect={() => setUserPendingDeletion(row.original)}>
+                  <DropdownMenuItem className="text-error focus:text-error" onSelect={() => setUserPendingDeletion(row.original)} disabled={!canManageUser(row.original)}>
                     <Trash2 className="size-4" />
                     Delete user
                   </DropdownMenuItem>
@@ -310,7 +319,7 @@ export function AdminUsersPage() {
         ),
       },
     ],
-    [navigate],
+    [navigate, canManageUser],
   )
 
   const handleCreateUser = async (values: CreateUserFormValues) => {
@@ -572,10 +581,9 @@ export function AdminUsersPage() {
                   disabled={createUserMutation.isPending}
                   {...register('role')}
                 >
-                  <option value="ADMIN">Admin</option>
-                  <option value="STORE_KEEPER">Store Keeper</option>
-                  <option value="EMPLOYEE">Employee</option>
-                  <option value="ACCOUNTANT">Accountant</option>
+                  {createUserRoleOptions.map((role) => (
+                    <option key={role} value={role}>{roleLabels[role]}</option>
+                  ))}
                 </select>
               </FormField>
 

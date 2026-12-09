@@ -21,6 +21,8 @@ export interface InternalRequestProduct {
   name: string
   imageUrl: string | null
   unitOfMeasure: string | null
+  /** Current catalogue price per unit, not a sale price or historical invoice snapshot. */
+  price?: number | string | null
   height?: string | null
   potSize?: string | null
   lengthCm?: number | null

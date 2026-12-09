@@ -9,11 +9,14 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test:quantities": "node src/lib/quantity.test.ts",
+    "test:website-orders": "node src/lib/websiteOrders.test.ts",
     "test:inventory-grid": "node src/lib/inventoryGrid/gridAdapter.test.ts && node src/lib/inventoryGrid/gallery.test.ts",
     "test:requests": "node src/lib/requestEdit.test.ts",
+    "test:permissions": "node src/lib/permissions.test.ts && node src/lib/productPrice.test.ts",
     "test:realtime": "node src/lib/realtimeNotifications.test.mjs",
     "test:accounts": "node src/lib/accountsDecimal.test.ts",
     "test:settings": "node src/lib/settings.test.mjs",
+    "test:audit": "node --test scripts/auditLog.selfcheck.mjs",
     "test:projects": "node src/lib/projectHub.test.mjs && node src/lib/projectHubCache.test.mjs"
   },
   "dependencies": {

@@ -5,9 +5,7 @@ export function StoreKeeperProductDetailPage() {
     <ProductDetailPage
       backPath="/store-keeper/inventory"
       requestPath="/store-keeper/requests"
-      showStockAdjustment
       canEdit
-      canEditCosting
     />
   )
 }

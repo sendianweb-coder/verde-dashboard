@@ -3,6 +3,7 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom'
 
 import { useCurrentUser } from '@/hooks/useAuth'
 import { useAuthStore } from '@/store/authStore'
+import { isSuperAdmin } from '@/lib/roles'
 import type { UserRole } from '@/types/auth'
 
 import { roleRoutes } from './roleRoutes'
@@ -38,6 +39,7 @@ export function ProtectedRoute({ allowRoles }: ProtectedRouteProps) {
   }
 
   const canAccess =
+    isSuperAdmin(currentUser.role) ||
     allowRoles.includes(currentUser.role) ||
     (currentUser.role === 'ADMIN' && allowRoles.includes('STORE_KEEPER'))
 

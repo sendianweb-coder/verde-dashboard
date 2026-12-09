@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useCancelRequest, useRequest, useUpdateRequest } from '@/hooks/useRequests'
 import { getErrorMessage } from '@/lib/errors'
+import { ProductUnitPrice } from '@/components/shared/ProductUnitPrice'
 import { canEditRequestItems, requestItemsEditDescription, resolveRequestItemsEditOutcome } from '@/lib/requestEdit'
 import type { InternalRequestItem } from '@/types/request'
 
@@ -282,6 +283,8 @@ export function EmployeeRequestDetailPage() {
                   </p>
                 ) : null}
               </div>
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <ProductUnitPrice price={item.product.price} />
               <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-right sm:min-w-[360px] sm:grid-cols-5">
                 <div>
                   <dt className="text-xs text-text-muted">Requested</dt>
@@ -304,6 +307,7 @@ export function EmployeeRequestDetailPage() {
                   <dd className="text-sm font-medium tabular-nums text-text-primary">{item.currentStock.availableQuantity}</dd>
                 </div>
               </dl>
+              </div>
             </article>
           ))}
         </div>

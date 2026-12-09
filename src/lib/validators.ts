@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 import { hasQuantityScale, MAX_QUANTITY } from './quantity.ts'
 
-const roleSchema = z.enum(['ADMIN', 'STORE_KEEPER', 'EMPLOYEE', 'ACCOUNTANT'])
+const roleSchema = z.enum(['SUPER_ADMIN', 'ADMIN', 'STORE_KEEPER', 'EMPLOYEE', 'ACCOUNTANT'])
 const orderStatusSchema = z.enum(['PENDING', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED'])
 const quantitySchema = z.number().finite().nonnegative().max(MAX_QUANTITY).refine(hasQuantityScale, 'Quantity can have up to 3 decimal places.')
 const positiveQuantitySchema = quantitySchema.min(0.001, 'Quantity must be greater than zero.')

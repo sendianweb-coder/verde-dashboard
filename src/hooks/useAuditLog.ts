@@ -13,6 +13,7 @@ export function useAuditLog(params?: GetAuditLogsParams) {
   return useQuery({
     queryKey: auditLogQueryKeys.list(params),
     queryFn: () => getAuditLogs(params),
+    placeholderData: (previousData) => previousData,
     staleTime: AUDIT_LOG_LIST_STALE_TIME,
   })
 }

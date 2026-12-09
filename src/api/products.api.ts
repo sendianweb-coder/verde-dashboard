@@ -3,7 +3,6 @@ import type { ApiSuccessResponse, OffsetPaginatedResponse } from '@/types/common
 import type {
   CreateProductPayload,
   Product,
-  ProductEditFields,
   ProductStockStatus,
   ProductWordPressSyncResult,
   ResolveScannedProductsPayload,
@@ -73,11 +72,6 @@ export async function resolveScannedProducts(
 
 export async function createProduct(payload: CreateProductPayload): Promise<Product> {
   const { data } = await apiClient.post<ApiSuccessResponse<Product>>('/products', payload)
-  return data.data
-}
-
-export async function getProductEditFields(id: string): Promise<ProductEditFields> {
-  const { data } = await apiClient.get<ApiSuccessResponse<ProductEditFields>>(`/products/${id}/edit-fields`)
   return data.data
 }
 

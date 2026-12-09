@@ -25,6 +25,7 @@ import { Input } from '@/components/ui/input'
 import { useCreateProject, useDeactivateProject, useProjects, useUpdateProject } from '@/hooks/useProjects'
 import { useAssignableProjectUsers } from '@/hooks/useUsers'
 import { getErrorMessage } from '@/lib/errors'
+import { hasAdminPowers } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/store/authStore'
 import type { Project, ProjectUserSummary } from '@/types/project'
@@ -197,8 +198,8 @@ function AssignedUsersField({ idPrefix, selectedUserIds, initialUsers = EMPTY_AS
 
 export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManagementPageProps) {
   const currentUserRole = useAuthStore((state) => state.user?.role)
-  const canManageProjectDetails = currentUserRole === 'ADMIN' || currentUserRole === 'STORE_KEEPER' || currentUserRole === 'EMPLOYEE'
-  const canManageAssignments = currentUserRole === 'ADMIN'
+  const canManageProjectDetails = hasAdminPowers(currentUserRole) || currentUserRole === 'STORE_KEEPER' || currentUserRole === 'EMPLOYEE'
+  const canManageAssignments = hasAdminPowers(currentUserRole)
   const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(false)
   const [newProjectName, setNewProjectName] = useState('')
   const [newProjectDescription, setNewProjectDescription] = useState('')

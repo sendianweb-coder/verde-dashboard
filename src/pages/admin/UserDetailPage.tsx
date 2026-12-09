@@ -10,6 +10,8 @@ import { Button } from '@/components/ui/button'
 import { useProjects } from '@/hooks/useProjects'
 import { useUserActivity } from '@/hooks/useUsers'
 import { getErrorMessage } from '@/lib/errors'
+import { isSuperAdmin } from '@/lib/roles'
+import { useAuthStore } from '@/store/authStore'
 import {
   buildActivityQueryParams,
   DEFAULT_ACTIVITY_FILTERS,
@@ -24,6 +26,7 @@ import { cn } from '@/lib/utils'
 import type { User } from '@/types/user'
 
 const roleLabels: Record<User['role'], string> = {
+  SUPER_ADMIN: 'Super admin',
   ADMIN: 'Admin',
   STORE_KEEPER: 'Store keeper',
   EMPLOYEE: 'Employee',
@@ -31,6 +34,7 @@ const roleLabels: Record<User['role'], string> = {
 }
 
 const roleStyles: Record<User['role'], string> = {
+  SUPER_ADMIN: 'bg-brand-100 text-brand-700',
   ADMIN: 'bg-approved-bg text-approved-text',
   STORE_KEEPER: 'bg-picked-up-bg text-picked-up-text',
   EMPLOYEE: 'bg-surface text-text-secondary',
@@ -107,6 +111,7 @@ export function AdminUserDetailPage() {
   const headingRef = useRef<HTMLHeadingElement | null>(null)
   const previousPageRef = useRef(filters.page)
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false)
+  const actorRole = useAuthStore((state) => state.user?.role)
 
   useEffect(() => {
     if (previousPageRef.current === filters.page) {
@@ -178,6 +183,7 @@ export function AdminUserDetailPage() {
   }
 
   const { profile, events, groups, pagination } = activityQuery.data
+  const canEditProfile = isSuperAdmin(actorRole) || profile.role !== 'SUPER_ADMIN'
 
   return (
     <section className="mx-auto max-w-[1120px] space-y-6">
@@ -220,6 +226,7 @@ export function AdminUserDetailPage() {
             type="button"
             variant="secondary"
             onClick={() => setIsEditProfileOpen(true)}
+            disabled={!canEditProfile}
             className="w-full gap-1.5 sm:w-auto"
           >
             <Pencil className="size-4" aria-hidden />
@@ -248,7 +255,7 @@ export function AdminUserDetailPage() {
         headingRef={headingRef}
       />
 
-      <EditUserProfileDialog open={isEditProfileOpen} onOpenChange={setIsEditProfileOpen} profile={profile} />
+      {canEditProfile ? <EditUserProfileDialog open={isEditProfileOpen} onOpenChange={setIsEditProfileOpen} profile={profile} /> : null}
     </section>
   )
 }

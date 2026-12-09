@@ -31,6 +31,7 @@ import {
   useRequest,
 } from '@/hooks/useRequests'
 import { getErrorMessage } from '@/lib/errors'
+import { ProductUnitPrice } from '@/components/shared/ProductUnitPrice'
 import { subtractQuantities } from '@/lib/quantity'
 import { cn } from '@/lib/utils'
 import type { ApprovalEvent, InternalRequestItem, RequestReturnHistoryEvent } from '@/types/request'
@@ -643,7 +644,8 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
                         }
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="flex justify-end">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <ProductUnitPrice price={item.product.price} />
                           <ItemStatusBadge status={itemStatus} />
                         </div>
 
