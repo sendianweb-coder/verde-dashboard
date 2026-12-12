@@ -1,6 +1,33 @@
+# Static Hostinger/LiteSpeed hosting: real files only, SPA fallback for routes.
+<IfModule mod_mime.c>
+  # LiteSpeed's default mime map does not always know .webmanifest.
+  AddType application/manifest+json .webmanifest
+</IfModule>
+
+<IfModule mod_headers.c>
+  # The worker script must be revalidated on every load, otherwise a deploy can leave
+  # installed apps running an old version indefinitely.
+  <FilesMatch "^sw\.js$">
+    Header set Cache-Control "no-cache, max-age=0, must-revalidate"
+  </FilesMatch>
+  <Files "offline.html">
+    Header set Cache-Control "no-cache"
+  </Files>
+  <Files "manifest.webmanifest">
+    Header set Cache-Control "public, max-age=3600"
+  </Files>
+</IfModule>
+
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
+
+  # The service worker and manifest must never receive the SPA document. A missing file
+  # has to fail as a real 404 instead of returning index.html with status 200.
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_URI} ^/(sw\.js|manifest\.webmanifest)$ [NC]
+  RewriteRule ^ - [R=404,L]
+
   RewriteRule ^index\.html$ - [L]
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d

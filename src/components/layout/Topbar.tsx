@@ -1,10 +1,11 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Eye, EyeOff, KeyRound, Menu, Search, Settings, User } from 'lucide-react'
+import { Download, Eye, EyeOff, KeyRound, Menu, Search, Settings, User } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useForm } from 'react-hook-form'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
+import { InstallHelpDialog } from '@/components/pwa/InstallHelpDialog'
 import { DialogFormActions } from '@/components/shared/DialogFormActions'
 import { FormField } from '@/components/shared/FormField'
 import { NotificationBell } from '@/components/notifications/NotificationBell'
@@ -19,6 +20,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { useChangePassword, useLogout } from '@/hooks/useAuth'
+import { useInstallState } from '@/hooks/usePwa'
 import { getErrorMessage } from '@/lib/errors'
 import { isSuperAdmin } from '@/lib/roles'
 import { changePasswordSchema, type ChangePasswordFormValues } from '@/lib/validators'
@@ -33,8 +35,10 @@ export function Topbar({ onOpenMobileNav }: TopbarProps) {
   const navigate = useNavigate()
   const logoutMutation = useLogout()
   const changePasswordMutation = useChangePassword()
+  const { state: installState, requestInstall } = useInstallState()
   const [searchQuery, setSearchQuery] = useState('')
   const [isProfileOpen, setIsProfileOpen] = useState(false)
+  const [isInstallHelpOpen, setIsInstallHelpOpen] = useState(false)
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false)
   const [showCurrentPassword, setShowCurrentPassword] = useState(false)
   const [showNewPassword, setShowNewPassword] = useState(false)
@@ -67,7 +71,9 @@ export function Topbar({ onOpenMobileNav }: TopbarProps) {
       await logoutMutation.mutateAsync()
       window.location.href = '/login'
     } catch (error) {
-      toast.error(getErrorMessage(error, { context: 'logout' }))
+      toast.error(
+        `${getErrorMessage(error, { context: 'logout' })} Device revocation could not be confirmed. Sign in again on this device to finish turning notifications off.`,
+      )
     }
   }
 
@@ -167,6 +173,21 @@ export function Topbar({ onOpenMobileNav }: TopbarProps) {
                 <KeyRound className="h-4 w-4 text-text-secondary" />
                 Change Password
               </DropdownMenuItem>
+              {installState !== 'installed' ? (
+                <DropdownMenuItem
+                  className="cursor-pointer text-text-primary"
+                  onSelect={() => {
+                    if (installState === 'prompt') {
+                      void requestInstall()
+                    } else {
+                      setIsInstallHelpOpen(true)
+                    }
+                  }}
+                >
+                  <Download className="h-4 w-4 text-text-secondary" />
+                  Install app
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 className="cursor-pointer text-error focus:bg-rejected-bg focus:text-error"
@@ -277,6 +298,8 @@ export function Topbar({ onOpenMobileNav }: TopbarProps) {
           </form>
         </DialogContent>
       </Dialog>
+
+      <InstallHelpDialog open={isInstallHelpOpen} onOpenChange={setIsInstallHelpOpen} state={installState} />
 
       <Dialog open={isProfileOpen} onOpenChange={setIsProfileOpen}>
         <DialogContent className="sm:max-w-[425px]">

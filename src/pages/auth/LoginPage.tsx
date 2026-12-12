@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { useLogin } from '@/hooks/useAuth'
 import { usePublicSettings } from '@/hooks/useSettings'
 import { getErrorMessage } from '@/lib/errors'
+import { LOGIN_RETURN_PATH_KEY, loginReturnPath } from '@/lib/pwa/push'
 import { loginSchema, type LoginFormValues } from '@/lib/validators'
 import { roleRoutes } from '@/routes/roleRoutes'
 
@@ -39,7 +40,10 @@ export function LoginPage() {
       const response = await loginMutation.mutateAsync(values)
       const user = response.user
 
-      const redirectPath = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname
+      const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname
+      const redirectPath = loginReturnPath(from, window.location.origin)
+        ?? loginReturnPath(sessionStorage.getItem(LOGIN_RETURN_PATH_KEY), window.location.origin)
+      sessionStorage.removeItem(LOGIN_RETURN_PATH_KEY)
       navigate(redirectPath ?? roleRoutes[user.role], { replace: true })
     } catch (error) {
       setFormError(getErrorMessage(error, { context: 'login' }))

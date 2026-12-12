@@ -1,0 +1,91 @@
+/*
+ * Skin for realtime event toasts only (`.verde-realtime-toast`), so the shared
+ * Toaster keeps its default look for every other feature. Sonner injects its
+ * stylesheet unlayered, which outranks Tailwind's layered utilities, so each rule
+ * repeats the [data-styled] attribute to win on specificity instead of !important.
+ */
+[data-sonner-toast][data-styled].verde-realtime-toast {
+  /* Sonner's fixed 356px width overflows a 320px phone; stay inside the viewport. */
+  width: min(356px, calc(100vw - 32px));
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  padding: 12px;
+  gap: 8px 10px;
+  background: #ffffff;
+  border: 1px solid #e0e2e6;
+  border-radius: 10px;
+  box-shadow:
+    0 1px 2px rgb(15 48 106 / 0.08),
+    0 10px 24px rgb(15 48 106 / 0.07);
+  color: #181d26;
+  font-family: InterVariable, Inter, ui-sans-serif, system-ui, sans-serif;
+  font-size: 13px;
+  letter-spacing: 0.08px;
+}
+
+[data-sonner-toast][data-styled].verde-realtime-toast [data-content] {
+  grid-column: 2;
+  min-width: 0;
+}
+
+[data-sonner-toast][data-styled].verde-realtime-toast [data-icon] {
+  margin: 2px 0 0;
+  color: #1b61c9;
+}
+
+[data-sonner-toast][data-styled].verde-realtime-toast [data-title] {
+  color: #181d26;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: 0.08px;
+  overflow-wrap: anywhere;
+}
+
+[data-sonner-toast][data-styled].verde-realtime-toast [data-button][data-action] {
+  grid-column: 2;
+  justify-self: start;
+  height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  background: #1b61c9;
+  border-radius: 8px;
+  box-shadow: none;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.08px;
+  transition: background-color 150ms ease;
+}
+
+[data-sonner-toast][data-styled].verde-realtime-toast [data-button][data-action]:hover {
+  background: #254fad;
+}
+
+[data-sonner-toast][data-styled].verde-realtime-toast [data-button][data-action]:focus-visible {
+  box-shadow: none;
+  outline: 2px solid #1b61c9;
+  outline-offset: 2px;
+}
+
+[data-sonner-toast][data-styled].verde-realtime-toast [data-close-button] {
+  width: 24px;
+  height: 24px;
+  background: #ffffff;
+  border: 1px solid #e0e2e6;
+  box-shadow: 0 1px 2px rgb(15 48 106 / 0.08);
+  color: #525252;
+}
+
+[data-sonner-toast][data-styled].verde-realtime-toast [data-close-button]:focus-visible {
+  box-shadow: none;
+  outline: 2px solid #1b61c9;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-sonner-toast][data-styled].verde-realtime-toast [data-button][data-action] {
+    transition: none;
+  }
+}

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="robots" content="noindex" />
+    <title>Offline · Verde Support App</title>
+    <style>
+      :root {
+        --page: #f9fafb;
+        --surface: #ffffff;
+        --border: #e5e7eb;
+        --heading: #111827;
+        --body: #6b7280;
+        --cta: #171717;
+        --cta-hover: #262626;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: var(--page);
+        color: var(--heading);
+        font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      main {
+        width: 100%;
+        max-width: 420px;
+        padding: 32px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface);
+        text-align: center;
+      }
+
+      img {
+        width: 64px;
+        height: 64px;
+        border-radius: 10px;
+      }
+
+      h1 {
+        margin: 20px 0 8px;
+        font-size: 18px;
+        font-weight: 600;
+        line-height: 27px;
+      }
+
+      p {
+        margin: 0;
+        font-size: 14px;
+        line-height: 21px;
+        color: var(--body);
+      }
+
+      .action {
+        display: inline-block;
+        margin-top: 24px;
+        padding: 8px 16px;
+        border-radius: 8px;
+        background: var(--cta);
+        color: #ffffff;
+        font-size: 14px;
+        font-weight: 500;
+        text-decoration: none;
+      }
+
+      .action:hover {
+        background: var(--cta-hover);
+      }
+
+      .action:focus-visible {
+        outline: 2px solid var(--heading);
+        outline-offset: 2px;
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .action {
+          transition: background-color 150ms ease;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img src="/icons/icon-192.png" alt="" width="64" height="64" />
+      <h1>You are offline</h1>
+      <p>Verde needs an internet connection. Nothing is saved or queued while you are offline.</p>
+      <a class="action" href="/">Try again</a>
+    </main>
+  </body>
+</html>

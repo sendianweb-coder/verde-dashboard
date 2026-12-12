@@ -10,6 +10,7 @@ import {
   PlusCircle,
   Receipt,
   ShieldCheck,
+  ShoppingBag,
   Users,
   Wallet,
 } from 'lucide-react'
@@ -102,4 +103,5 @@ export const EVENT_ICON = {
   'new-request': Bell,
   'stock-updated': Boxes,
   'request-status-changed': ClipboardList,
+  'website-order-created': ShoppingBag,
 } as const

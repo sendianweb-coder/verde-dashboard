@@ -2,6 +2,7 @@ import axios from 'axios'
 
 import { useAuthStore } from '@/store/authStore'
 import { queryClient } from '@/lib/queryClient'
+import { LOGIN_RETURN_PATH_KEY, loginReturnPath } from '@/lib/pwa/push'
 
 const baseURL = import.meta.env.VITE_API_BASE_URL ?? '/api/v1'
 
@@ -28,9 +29,14 @@ apiClient.interceptors.response.use(
   (error) => {
     if (error?.response?.status === 401) {
       queryClient.removeQueries({ queryKey: ['settings'] })
+      // Account-scoped inbox and device state must not survive a rejected session.
+      queryClient.removeQueries({ queryKey: ['notifications'] })
+      queryClient.removeQueries({ queryKey: ['push'] })
       useAuthStore.getState().clearAuth()
 
       if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+        const returnTo = loginReturnPath(window.location.pathname + window.location.search, window.location.origin)
+        if (returnTo) sessionStorage.setItem(LOGIN_RETURN_PATH_KEY, returnTo)
         window.location.replace('/login')
       }
     }

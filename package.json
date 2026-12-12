@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/stampPwaBuild.mjs",
     "lint": "eslint .",
     "preview": "vite preview",
     "test:quantities": "node src/lib/quantity.test.ts",
@@ -17,7 +17,10 @@
     "test:accounts": "node src/lib/accountsDecimal.test.ts",
     "test:settings": "node src/lib/settings.test.mjs",
     "test:audit": "node --test scripts/auditLog.selfcheck.mjs",
-    "test:projects": "node src/lib/projectHub.test.mjs && node src/lib/projectHubCache.test.mjs"
+    "test:pwa": "node --test src/lib/pwa/pwa.test.mjs",
+    "test:notifications": "node --test src/lib/notifications.test.mjs src/lib/notificationUi.test.mjs",
+    "test:projects": "node src/lib/projectHub.test.mjs && node src/lib/projectHubCache.test.mjs",
+    "test:push": "node --test src/lib/pwa/push.test.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

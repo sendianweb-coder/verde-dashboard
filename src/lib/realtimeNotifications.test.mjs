@@ -1,40 +1,24 @@
 import assert from 'node:assert/strict'
 
-import { notifyRequestEvent, requestNotificationMessage } from './realtimeNotifications.ts'
+import { notifyRequestEvent, notifyWebsiteOrderEvent, requestNotificationMessage } from './realtimeNotifications.ts'
 
-const notifications = []
 const popups = []
 const navigations = []
-let unreadCount = 0
 
-const pushNotification = (notification) => {
-  notifications.unshift(notification)
-  if (!notification.read) unreadCount += 1
-}
 const showToast = (message, action) => popups.push({ message, action })
 const navigate = (path) => navigations.push(path)
 
-// A connection becoming ready has no request event, so it cannot create a popup or unread item.
-assert.equal(popups.length, 0)
-assert.equal(unreadCount, 0)
+// A persisted inbox supplies the list now; these helpers must only announce events.
+notifyRequestEvent({ requestId: 'REQ-42', requester: { name: 'Maya' } }, true, showToast, 'ADMIN', navigate)
+notifyRequestEvent({ requestId: 'REQ-43', status: 'APPROVED' }, false, showToast, 'STORE_KEEPER', navigate)
+notifyRequestEvent({ requestId: 'REQ-44', status: 'COMPLETED' }, false, showToast, 'EMPLOYEE', navigate)
+notifyRequestEvent({ action: 'UPDATED' }, false, showToast, 'EMPLOYEE', navigate)
 
-notifyRequestEvent({ requestId: 'REQ-42', requester: { name: 'Maya' } }, true, pushNotification, showToast, 'ADMIN', navigate)
-notifyRequestEvent({ requestId: 'REQ-43', status: 'APPROVED' }, false, pushNotification, showToast, 'STORE_KEEPER', navigate)
-notifyRequestEvent({ requestId: 'REQ-44', status: 'COMPLETED' }, false, pushNotification, showToast, 'EMPLOYEE', navigate)
-notifyRequestEvent({ action: 'UPDATED' }, false, pushNotification, showToast, 'EMPLOYEE', navigate)
-
-assert.equal(notifications.length, 4)
-assert.equal(unreadCount, 4)
-assert.deepEqual(popups.map((popup) => popup.message), notifications.toReversed().map((notification) => notification.message))
-assert.equal(popups[0].message, 'New request REQ-42 from Maya.')
-assert.equal(popups[1].message, 'Request REQ-43 is now approved.')
-assert.equal(popups[2].message, 'Request REQ-44 is now completed.')
-assert.equal(popups[3].message, 'Request request was updated.')
-assert.deepEqual(notifications.map((notification) => notification.link), [
-  undefined,
-  '/employee/requests/REQ-44',
-  '/store-keeper/requests/REQ-43',
-  '/admin/requests/REQ-42',
+assert.deepEqual(popups.map((popup) => popup.message), [
+  'New request REQ-42 from Maya.',
+  'Request REQ-43 is now approved.',
+  'Request REQ-44 is now completed.',
+  'Request request was updated.',
 ])
 assert.equal(popups[3].action, undefined)
 assert.deepEqual(popups.slice(0, 3).map((popup) => popup.action.label), ['View request', 'View request', 'View request'])
@@ -44,25 +28,60 @@ assert.deepEqual(navigations, [
   '/store-keeper/requests/REQ-43',
   '/employee/requests/REQ-44',
 ])
-assert.equal(popups.length, notifications.length)
 
-const notificationsBeforeSilentEvent = notifications.length
 const popupsBeforeSilentEvent = popups.length
-const unreadBeforeSilentEvent = unreadCount
-notifyRequestEvent(
-  { requestId: 'REQ-SILENT', status: 'APPROVED', notify: false },
-  false,
-  pushNotification,
-  showToast,
-  'EMPLOYEE',
-  navigate,
-)
-assert.equal(notifications.length, notificationsBeforeSilentEvent, 'Silent events must not add unread notifications')
-assert.equal(popups.length, notificationsBeforeSilentEvent, 'Silent events must not show a toast')
-assert.equal(unreadCount, unreadBeforeSilentEvent, 'Silent events must not change the unread badge')
+notifyRequestEvent({ requestId: 'REQ-SILENT', status: 'APPROVED', notify: false }, false, showToast, 'EMPLOYEE', navigate)
+assert.equal(popups.length, popupsBeforeSilentEvent, 'Silent events must not show a toast')
 assert.equal(
   requestNotificationMessage({ requestId: 'REQ-45', status: 'PENDING', action: 'REAPPROVAL_REQUIRED' }, false),
   'Request REQ-45 was edited and needs re-approval.',
 )
 
-console.log('Realtime request notification popup, unread, silent, and link checks passed')
+const orderToasts = []
+const orderInvalidations = []
+const orderNavigations = []
+const showOrderToast = (message, action) => orderToasts.push({ message, action })
+const navigateToOrderList = (path) => orderNavigations.push(path)
+const invalidateOrders = () => orderInvalidations.push('website-orders')
+
+notifyWebsiteOrderEvent(
+  { orderId: 701, orderNumber: '701', isNew: true },
+  invalidateOrders,
+  'ADMIN',
+  showOrderToast,
+  navigateToOrderList,
+)
+assert.equal(orderInvalidations.length, 1, 'new orders invalidate the website-order cache')
+assert.equal(orderToasts[0].message, 'New website order #701.')
+assert.equal(orderToasts[0].action.label, 'View order')
+orderToasts[0].action.onClick()
+assert.deepEqual(orderNavigations, ['/admin/orders/701'])
+
+notifyWebsiteOrderEvent(
+  { orderId: 702, orderNumber: '702', isNew: true },
+  invalidateOrders,
+  'STORE_KEEPER',
+  showOrderToast,
+  navigateToOrderList,
+)
+orderToasts[1].action.onClick()
+assert.deepEqual(orderNavigations, ['/admin/orders/701', '/store-keeper/orders/702'])
+
+notifyWebsiteOrderEvent(
+  { orderId: 701, orderNumber: '701', isNew: false },
+  invalidateOrders,
+  'STORE_KEEPER',
+  showOrderToast,
+  navigateToOrderList,
+)
+notifyWebsiteOrderEvent(
+  { orderId: 702, orderNumber: '702', isNew: true },
+  invalidateOrders,
+  'EMPLOYEE',
+  showOrderToast,
+  navigateToOrderList,
+)
+assert.equal(orderInvalidations.length, 4, 'updates and unexpected events still refresh the cache')
+assert.equal(orderToasts.length, 2, 'updates and unauthorized roles never show a new-order toast')
+
+console.log('Realtime request and website-order cache, toast, and role checks passed')

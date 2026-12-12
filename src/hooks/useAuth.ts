@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { changePassword, getMe, login, logout as logoutApi } from '@/api/auth.api'
+import { reconcilePushAccountForLogin, revokePushForSignOut } from '@/lib/pwa/pushSession'
 import { roleRoutes } from '@/routes/roleRoutes'
 import { useAuthStore } from '@/store/authStore'
 import type { AuthUser, ChangePasswordPayload, LoginPayload } from '@/types/auth'
@@ -19,9 +20,11 @@ export function useLogin() {
 
   return useMutation({
     mutationFn: (payload: LoginPayload) => login(payload),
-    onSuccess: (response) => {
+    onSuccess: async (response) => {
       queryClient.clear()
       setSession(response.user, response.token)
+      // Do not let this browser carry the previous account's notification binding.
+      await reconcilePushAccountForLogin(response.user.id)
     },
   })
 }
@@ -31,7 +34,11 @@ export function useLogout() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: () => logoutApi(),
+    mutationFn: async () => {
+      // Unlink this device while the session is still valid; offline still unsubscribes locally.
+      await revokePushForSignOut(useAuthStore.getState().user?.id ?? null).catch(() => undefined)
+      return logoutApi()
+    },
     onSettled: () => {
       queryClient.clear()
       clearAuth()

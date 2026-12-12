@@ -57,6 +57,7 @@ export interface WebsiteOrderItem {
   total: string | null
   totalTax: string | null
   taxes: LineTax[]
+  images?: Array<{ url: string; altText: string | null }>
 }
 
 export interface WebsiteOrderDetail extends WebsiteOrderSummary {

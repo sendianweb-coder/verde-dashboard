@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Outlet } from 'react-router-dom'
 
+import { PushDeviceProvider } from '@/components/notifications/PushDeviceProvider'
+import { usePushDeviceContext } from '@/components/notifications/pushDeviceContext'
+import { OfflineNotice } from '@/components/pwa/OfflineNotice'
+import { UpdateAvailableBar } from '@/components/pwa/UpdateAvailableBar'
 import { FrontendErrorListeners } from '@/components/shared/FrontendErrorListeners'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { useSSE } from '@/hooks/useSSE'
@@ -13,17 +17,29 @@ import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 
 export function AppShell() {
+  const userId = useAuthStore((state) => state.user?.id)
+
+  return (
+    <PushDeviceProvider userId={userId}>
+      <AppShellBody />
+    </PushDeviceProvider>
+  )
+}
+
+function AppShellBody() {
   const role = useAuthStore((state) => state.user?.role)
   const userId = useAuthStore((state) => state.user?.id)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const runtime = useRuntimeSettings()
   const sseEnabled = runtime.data?.general.liveUpdates === true
+  const { enabledForDevice } = usePushDeviceContext()
   useEffect(() => {
     setRuntimePreferences(runtime.data)
     return () => setRuntimePreferences(undefined)
   }, [runtime.data])
 
-  useSSE(sseEnabled && (hasAdminPowers(role) || role === 'STORE_KEEPER' || role === 'EMPLOYEE'), userId, role)
+  // SSE still refreshes caches; a subscribed device gets the OS alert instead of a duplicate toast.
+  useSSE(sseEnabled && (hasAdminPowers(role) || role === 'STORE_KEEPER' || role === 'EMPLOYEE'), userId, role, enabledForDevice)
 
   return (
     <div className="min-h-screen bg-page lg:flex">
@@ -39,6 +55,8 @@ export function AppShell() {
 
       <div className="flex min-h-screen min-w-0 flex-1 flex-col">
         <Topbar onOpenMobileNav={() => setMobileNavOpen(true)} />
+        <OfflineNotice />
+        <UpdateAvailableBar />
         <main className="min-w-0 flex-1 bg-page p-4 lg:p-6">
           {runtime.isError ? <p role="status" className="mb-4 rounded-lg border border-warning bg-pending-bg p-3 text-sm">App preferences could not be refreshed. Previously loaded preferences remain in use; new sessions use safe disabled defaults until they load.</p> : null}
           <Outlet />

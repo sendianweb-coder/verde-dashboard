@@ -1,6 +1,6 @@
 import { activityRequestRoute } from './projectHub/activity.ts'
+import { hasAdminPowers } from './roles.ts'
 import type { UserRole } from '../types/auth.ts'
-import type { AppNotification } from '../types/notifications.ts'
 
 export interface RequestEventData {
   requestId?: string
@@ -10,13 +10,36 @@ export interface RequestEventData {
   requester?: { name?: string }
 }
 
-export type PushNotification = (notification: AppNotification) => void
+export interface WebsiteOrderEventData {
+  orderId?: number
+  orderNumber?: string
+  isNew?: boolean
+}
+
 export interface NotificationToastAction {
   label: string
   onClick: () => void
 }
 export type ShowNotificationToast = (message: string, action?: NotificationToastAction) => void
 export type NavigateTo = (path: string) => void
+
+export function notifyWebsiteOrderEvent(
+  data: WebsiteOrderEventData,
+  invalidateOrders: () => void,
+  role: UserRole | null | undefined,
+  showToast: ShowNotificationToast,
+  navigate: NavigateTo,
+) {
+  invalidateOrders()
+  if (data.isNew !== true || (!hasAdminPowers(role) && role !== 'STORE_KEEPER')) return
+
+  const orderNumber = data.orderNumber ?? (data.orderId ? String(data.orderId) : undefined)
+  const message = orderNumber ? `New website order #${orderNumber}.` : 'A new website order arrived.'
+  const ordersPath = role === 'STORE_KEEPER' ? '/store-keeper/orders' : '/admin/orders'
+  const hasOrderId = Number.isSafeInteger(data.orderId) && (data.orderId ?? 0) > 0
+  const link = hasOrderId ? `${ordersPath}/${data.orderId}` : ordersPath
+  showToast(message, { label: hasOrderId ? 'View order' : 'View orders', onClick: () => navigate(link) })
+}
 
 export function requestNotificationMessage(data: RequestEventData, isNewRequest: boolean) {
   const requestReference = data.requestId ?? 'request'
@@ -36,7 +59,6 @@ export function requestNotificationMessage(data: RequestEventData, isNewRequest:
 export function notifyRequestEvent(
   data: RequestEventData,
   isNewRequest: boolean,
-  pushNotification: PushNotification,
   showToast: ShowNotificationToast,
   role?: UserRole | null,
   navigate?: NavigateTo,
@@ -44,19 +66,12 @@ export function notifyRequestEvent(
   if (data.notify === false) return
 
   const link = data.requestId ? activityRequestRoute(role, data.requestId) : null
-  const notification: AppNotification = {
-    id: crypto.randomUUID(),
-    type: isNewRequest ? 'new-request' : 'request-status-changed',
-    message: requestNotificationMessage(data, isNewRequest),
-    ...(link ? { link } : {}),
-    createdAt: new Date().toISOString(),
-    read: false,
-  }
+  const message = requestNotificationMessage(data, isNewRequest)
 
-  pushNotification(notification)
+  // The list itself comes from the persisted inbox; this only announces the event.
   if (link && navigate) {
-    showToast(notification.message, { label: 'View request', onClick: () => navigate(link) })
+    showToast(message, { label: 'View request', onClick: () => navigate(link) })
   } else {
-    showToast(notification.message)
+    showToast(message)
   }
 }
