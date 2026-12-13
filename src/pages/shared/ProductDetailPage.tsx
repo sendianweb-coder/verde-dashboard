@@ -1,7 +1,7 @@
 import type { ColumnDef, SortingState } from '@tanstack/react-table'
 import { ArrowLeft, Copy, Download, ImagePlus, Package, Pencil, SlidersHorizontal, ZoomIn, ZoomOut } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useLocation, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { EditProductDialog } from '@/components/admin/products/EditProductDialog'
@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useAdjustStock, useProduct, useProductMovements } from '@/hooks/useProducts'
 import { getErrorMessage } from '@/lib/errors'
+import { getSafeProductsReturnUrl } from '@/lib/productsListState'
 import { hasAdminPowers } from '@/lib/roles'
 import { filterMovements, movementsCsv, stockAdjustmentError, stockAllocation, type MovementFilter } from '@/lib/productDetail/helpers'
 import { subtractQuantities } from '@/lib/quantity'
@@ -78,6 +79,12 @@ function getProductAttributes(product: Product) {
 
 export function ProductDetailPage({ backPath, requestPath, showStockAdjustment = false, canEdit = false, canEditCosting = false }: ProductDetailPageProps) {
   const { id = '' } = useParams()
+  const location = useLocation()
+  const navigationState = location.state && typeof location.state === 'object'
+    ? location.state as { returnTo?: unknown; fromProductsList?: unknown }
+    : null
+  const returnTo = getSafeProductsReturnUrl(navigationState?.returnTo, backPath, window.location.origin)
+  const hasSafeReturnContext = navigationState?.fromProductsList === true && navigationState.returnTo === returnTo
   const role = useAuthStore((state) => state.user?.role)
   const [delta, setDelta] = useState('')
   const [imageOpen, setImageOpen] = useState(false)
@@ -224,7 +231,7 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
     <section className="space-y-5">
       <header className="space-y-3">
         <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm text-text-secondary">
-          <Link to={backPath} className="inline-flex items-center gap-1 rounded-sm hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"><ArrowLeft className="size-4" aria-hidden="true" />Products</Link>
+          <Link to={returnTo} state={hasSafeReturnContext ? { restoreProductsScroll: true } : undefined} className="inline-flex items-center gap-1 rounded-sm hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"><ArrowLeft className="size-4" aria-hidden="true" />Products</Link>
           <span aria-hidden="true">/</span><span className="min-w-0 truncate" aria-current="page">{product.name}</span>
         </nav>
         <div className="flex flex-wrap items-start justify-between gap-3">

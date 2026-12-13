@@ -1,7 +1,7 @@
 import type { ColumnDef } from '@tanstack/react-table'
 import { Eye, FileSpreadsheet, Filter, MoreHorizontal, Package, Pencil, Power, RefreshCw } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useLayoutEffect, useMemo, useState } from 'react'
+import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -28,13 +28,30 @@ import {
   useWooCommerceSyncStatus,
 } from '@/hooks/useProducts'
 import { getErrorMessage } from '@/lib/errors'
+import {
+  clearProductsListScroll,
+  parseProductsListState,
+  saveProductsListScroll,
+  serializeProductsListState,
+  takeProductsListScroll,
+  type ProductBooleanFilter,
+  type ProductStockFilter,
+  type ProductsListState,
+} from '@/lib/productsListState'
 import { hasAdminPowers } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/store/authStore'
-import type { Product, ProductStockStatus } from '@/types/product'
+import type { Product } from '@/types/product'
 
-type ProductStockFilter = 'all' | ProductStockStatus
-type BooleanFilter = 'all' | 'true' | 'false'
+type BooleanFilter = ProductBooleanFilter
+
+function getProductsScrollStorage(): Storage | null {
+  try {
+    return window.sessionStorage
+  } catch {
+    return null
+  }
+}
 
 const stockFilterLabels: Record<ProductStockFilter, string> = {
   all: 'Stock Status',
@@ -119,38 +136,57 @@ interface ProductsManagementPageProps {
 
 export function ProductsManagementPage({ routePrefix }: ProductsManagementPageProps) {
   const navigate = useNavigate()
-  const role = useAuthStore((state) => state.user?.role)
-  // Cost data is ADMIN/SUPER_ADMIN only; everyone else still sees the catalogue price.
-  const canViewCost = hasAdminPowers(role)
+  const location = useLocation()
+  const navigationType = useNavigationType()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const listPath = routePrefix === 'admin' ? '/admin/products' : '/store-keeper/inventory'
   const productPath = routePrefix === 'admin' ? '/admin/products' : '/store-keeper/products'
   const inventoryGridPath = routePrefix === 'admin' ? '/admin/inventory-grid' : '/store-keeper/inventory-grid'
   const isAdmin = routePrefix === 'admin'
-  const [search, setSearch] = useState('')
-  const [categoryFilter, setCategoryFilter] = useState('all')
-  const [stockFilter, setStockFilter] = useState<ProductStockFilter>('all')
-  const [featuredFilter, setFeaturedFilter] = useState<BooleanFilter>('all')
-  const [publishedFilter, setPublishedFilter] = useState<BooleanFilter>('all')
-  const [pageIndex, setPageIndex] = useState(0)
-  const [pageSize, setPageSize] = useState(20)
+  const listState = useMemo(() => parseProductsListState(searchParams), [searchParams])
+  const query = serializeProductsListState(listState)
+  const returnTo = query ? `${listPath}?${query}` : listPath
+  const role = useAuthStore((state) => state.user?.role)
+  // Cost data is ADMIN/SUPER_ADMIN only; everyone else still sees the catalogue price.
+  const canViewCost = hasAdminPowers(role)
   const [productPendingDeactivation, setProductPendingDeactivation] = useState<Product | null>(null)
   const [productToEdit, setProductToEdit] = useState<string | null>(null)
+  const updateListState = (updates: Partial<ProductsListState>) => {
+    setSearchParams((current) => serializeProductsListState({ ...parseProductsListState(current), ...updates }), { replace: true })
+  }
   const productParams = useMemo(
     () => ({
-      categoryId: categoryFilter === 'all' ? undefined : categoryFilter,
-      featured: featuredFilter === 'all' ? undefined : featuredFilter,
-      published: publishedFilter === 'all' ? undefined : publishedFilter,
-      stockStatus: stockFilter === 'all' ? undefined : stockFilter,
-      search: search.trim() || undefined,
-      limit: pageSize,
-      offset: pageIndex * pageSize,
+      categoryId: listState.category === 'all' ? undefined : listState.category,
+      featured: listState.featured === 'all' ? undefined : listState.featured,
+      published: listState.published === 'all' ? undefined : listState.published,
+      stockStatus: listState.stock === 'all' ? undefined : listState.stock,
+      search: listState.search.trim() || undefined,
+      limit: listState.pageSize,
+      offset: listState.pageIndex * listState.pageSize,
     }),
-    [categoryFilter, featuredFilter, pageIndex, pageSize, publishedFilter, search, stockFilter],
+    [listState],
   )
   const productsQuery = usePaginatedProducts(productParams)
   const categoriesQuery = useCategories()
   const deactivateProductMutation = useDeactivateProduct()
   const syncStatusQuery = useWooCommerceSyncStatus()
   const syncWooCommerceMutation = useSyncWooCommerceProducts()
+  const locationState = location.state && typeof location.state === 'object'
+    ? location.state as { restoreProductsScroll?: unknown }
+    : null
+
+  useLayoutEffect(() => {
+    const restoreScroll = navigationType === 'POP' || locationState?.restoreProductsScroll === true
+    const storage = getProductsScrollStorage()
+    if (!restoreScroll) {
+      if (navigationType === 'PUSH') clearProductsListScroll(storage, returnTo)
+      return
+    }
+    if (productsQuery.isLoading) return
+
+    const position = takeProductsListScroll(storage, returnTo)
+    if (position !== null) window.scrollTo(0, position)
+  }, [location.key, locationState?.restoreProductsScroll, navigationType, productsQuery.isLoading, returnTo])
 
   const categories = useMemo(() => {
     return (categoriesQuery.data ?? [])
@@ -160,21 +196,15 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
 
   const products = productsQuery.data?.data ?? []
   const totalProducts = productsQuery.data?.pagination.total ?? 0
-  const pageCount = Math.max(1, Math.ceil(totalProducts / pageSize))
-  const hasActiveFilters = categoryFilter !== 'all' || stockFilter !== 'all' || featuredFilter !== 'all' || publishedFilter !== 'all'
+  const pageCount = Math.max(1, Math.ceil(totalProducts / listState.pageSize))
+  const hasActiveFilters = listState.category !== 'all' || listState.stock !== 'all' || listState.featured !== 'all' || listState.published !== 'all'
   const syncStatus = syncStatusQuery.data
   const isSyncActionDisabled = syncStatusQuery.isLoading || syncWooCommerceMutation.isPending
   const syncDescription = syncStatus?.lastErrorMessage
     ? `Last synced: ${formatSyncDate(syncStatus.lastSuccessfulRunAt)}. Last error: ${syncStatus.lastErrorMessage}`
     : `Last synced: ${formatSyncDate(syncStatus?.lastSuccessfulRunAt)}`
 
-  const clearFilters = () => {
-    setCategoryFilter('all')
-    setStockFilter('all')
-    setFeaturedFilter('all')
-    setPublishedFilter('all')
-    setPageIndex(0)
-  }
+  const clearFilters = () => updateListState({ category: 'all', stock: 'all', featured: 'all', published: 'all', pageIndex: 0 })
 
   const handleSyncWooCommerce = async () => {
     try {
@@ -255,7 +285,11 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
         cell: ({ row }) => (
           <div className="flex items-center justify-end gap-1">
             <Button asChild type="button" variant="outline" size="sm" className="h-8">
-              <Link to={`${productPath}/${row.original.id}`}>
+              <Link
+                to={`${productPath}/${row.original.id}`}
+                state={{ returnTo, fromProductsList: true }}
+                onClick={() => saveProductsListScroll(getProductsScrollStorage(), returnTo, window.scrollY)}
+              >
                 <Eye className="size-4" />
                 View
               </Link>
@@ -287,7 +321,7 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
         ),
       },
     ],
-    [canViewCost, productPath],
+    [canViewCost, productPath, returnTo],
   )
 
   return (
@@ -326,23 +360,22 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
         description={`Browse inventory, stock health, categories, and pricing. ${syncDescription}.`}
         resultsLabel="products"
         searchPlaceholder="Search products..."
-        searchValue={search}
-        onSearchChange={(value) => {
-          setSearch(value)
-          setPageIndex(0)
-        }}
+        searchValue={listState.search}
+        onSearchChange={(value) => updateListState({ search: value, pageIndex: 0 })}
         manualPagination
-        pageIndex={pageIndex}
-        pageSize={pageSize}
+        pageIndex={listState.pageIndex}
+        pageSize={listState.pageSize}
         pageCount={pageCount}
         totalResults={totalProducts}
-        onPageChange={setPageIndex}
-        onPageSizeChange={(nextPageSize) => {
-          setPageSize(nextPageSize)
-          setPageIndex(0)
-        }}
+        onPageChange={(pageIndex) => updateListState({ pageIndex })}
+        onPageSizeChange={(pageSize) => updateListState({ pageSize, pageIndex: 0 })}
+        sorting={listState.sorting}
+        onSortingChange={(updater) => updateListState({ sorting: typeof updater === 'function' ? updater(listState.sorting) : updater })}
         getRowId={(product) => product.id}
-        onRowClick={(product) => navigate(`${productPath}/${product.id}`)}
+        onRowClick={(product) => {
+          saveProductsListScroll(getProductsScrollStorage(), returnTo, window.scrollY)
+          navigate(`${productPath}/${product.id}`, { state: { returnTo, fromProductsList: true } })
+        }}
         filters={
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -355,22 +388,16 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
             <DropdownMenuContent align="end" className="w-56">
               <DropdownMenuLabel>Category</DropdownMenuLabel>
               <DropdownMenuCheckboxItem
-                checked={categoryFilter === 'all'}
-                onCheckedChange={() => {
-                  setCategoryFilter('all')
-                  setPageIndex(0)
-                }}
+                checked={listState.category === 'all'}
+                onCheckedChange={() => updateListState({ category: 'all', pageIndex: 0 })}
               >
                 All categories
               </DropdownMenuCheckboxItem>
               {categories.map((category) => (
                 <DropdownMenuCheckboxItem
                   key={category.id}
-                  checked={categoryFilter === category.id}
-                  onCheckedChange={() => {
-                    setCategoryFilter(category.id)
-                    setPageIndex(0)
-                  }}
+                  checked={listState.category === category.id}
+                  onCheckedChange={() => updateListState({ category: category.id, pageIndex: 0 })}
                 >
                   {category.name}
                 </DropdownMenuCheckboxItem>
@@ -380,11 +407,8 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
               {(Object.keys(stockFilterLabels) as ProductStockFilter[]).map((filter) => (
                 <DropdownMenuCheckboxItem
                   key={filter}
-                  checked={stockFilter === filter}
-                  onCheckedChange={() => {
-                    setStockFilter(filter)
-                    setPageIndex(0)
-                  }}
+                  checked={listState.stock === filter}
+                  onCheckedChange={() => updateListState({ stock: filter, pageIndex: 0 })}
                 >
                   {stockFilterLabels[filter]}
                 </DropdownMenuCheckboxItem>
@@ -394,11 +418,8 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
               {(Object.keys(booleanFilterLabels) as BooleanFilter[]).map((filter) => (
                 <DropdownMenuCheckboxItem
                   key={filter}
-                  checked={featuredFilter === filter}
-                  onCheckedChange={() => {
-                    setFeaturedFilter(filter)
-                    setPageIndex(0)
-                  }}
+                  checked={listState.featured === filter}
+                  onCheckedChange={() => updateListState({ featured: filter, pageIndex: 0 })}
                 >
                   {booleanFilterLabels[filter]}
                 </DropdownMenuCheckboxItem>
@@ -408,11 +429,8 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
               {(Object.keys(booleanFilterLabels) as BooleanFilter[]).map((filter) => (
                 <DropdownMenuCheckboxItem
                   key={filter}
-                  checked={publishedFilter === filter}
-                  onCheckedChange={() => {
-                    setPublishedFilter(filter)
-                    setPageIndex(0)
-                  }}
+                  checked={listState.published === filter}
+                  onCheckedChange={() => updateListState({ published: filter, pageIndex: 0 })}
                 >
                   {booleanFilterLabels[filter]}
                 </DropdownMenuCheckboxItem>
