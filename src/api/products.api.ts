@@ -23,14 +23,29 @@ export interface GetProductsParams {
   published?: 'true' | 'false'
   stockStatus?: ProductStockStatus
   search?: string
+  stockHealth?: 'healthy' | 'low' | 'critical' | 'outofstock'
+  minPrice?: string
+  maxPrice?: string
+  minAvailable?: string
+  reservedOnly?: boolean
+  sort?: string
+  facets?: boolean
   limit?: number
   offset?: number
 }
 
+export interface ProductCatalogFacets {
+  categories: Array<{ categoryId: string | null; count: number }>
+  stock: Record<'healthy' | 'low' | 'critical' | 'outofstock', number>
+  categoryTotal: number
+  stockTotal: number
+}
+export type ProductCatalogResponse = OffsetPaginatedResponse<Product> & { facets?: ProductCatalogFacets }
+
 const MAX_PRODUCTS_PAGE_SIZE = 100
 
-export async function getProducts(params?: GetProductsParams): Promise<OffsetPaginatedResponse<Product>> {
-  const { data } = await apiClient.get<OffsetPaginatedResponse<Product>>('/products', { params })
+export async function getProducts(params?: GetProductsParams): Promise<ProductCatalogResponse> {
+  const { data } = await apiClient.get<ProductCatalogResponse>('/products', { params })
   return data
 }
 

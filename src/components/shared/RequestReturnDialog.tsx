@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 
 import { DialogFormActions } from '@/components/shared/DialogFormActions'
+import { Button } from '@/components/ui/button'
 import { ProductQuantityControls } from '@/components/shared/RequestCatalog'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -12,27 +13,30 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
-import { useReturnRequest } from '@/hooks/useRequests'
+import { useRequest, useReturnRequest } from '@/hooks/useRequests'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { getErrorMessage } from '@/lib/errors'
 import { subtractQuantities } from '@/lib/quantity'
+import { createRequestReturnBaseline, hasRequestReturnBaselineConflict, validateRequestReturnDraft, type RequestReturnDraft } from '@/lib/requestReturnDraft'
 import { cn } from '@/lib/utils'
 import type { InternalRequest } from '@/types/request'
 
 interface RequestReturnDialogProps {
   request: InternalRequest
-  trigger: ReactNode
+  trigger?: ReactNode
 }
 
-type QuantitiesByItemId = Record<string, number>
 type ReturnFormErrors = Partial<Record<'items' | 'note' | 'form', string>>
 
 export function RequestReturnDialog({ request, trigger }: RequestReturnDialogProps) {
   const [open, setOpen] = useState(false)
-  const [note, setNote] = useState('')
-  const [quantities, setQuantities] = useState<QuantitiesByItemId>({})
+  const [note, setNote, clearNote] = usePageSessionState(`request-return-note:${request.id}`, '')
+  const [quantityDraft, setQuantityDraft, clearQuantityDraft] = usePageSessionState<RequestReturnDraft>(`request-return-quantities:${request.id}`, { baseline: null, quantities: {} }, true, validateRequestReturnDraft)
   const [errors, setErrors] = useState<ReturnFormErrors>({})
+  const [baselineConflictDetected, setBaselineConflictDetected] = useState(false)
   const firstItemRef = useRef<HTMLButtonElement>(null)
   const noteRef = useRef<HTMLTextAreaElement>(null)
+  const requestQuery = useRequest(request.id)
   const returnRequestMutation = useReturnRequest()
   const isEligibleStatus = request.status === 'PICKED_UP' || request.status === 'COMPLETED'
   const returnableItems = request.items
@@ -42,25 +46,32 @@ export function RequestReturnDialog({ request, trigger }: RequestReturnDialogPro
     }))
     .filter((item) => item.returnableQuantity > 0)
 
-  if (!isEligibleStatus || returnableItems.length === 0) {
-    return null
-  }
+  const hasBaselineConflict = baselineConflictDetected || hasRequestReturnBaselineConflict(quantityDraft, request)
 
   const reset = () => {
-    setNote('')
-    setQuantities({})
+    clearNote()
+    clearQuantityDraft()
     setErrors({})
+    setBaselineConflictDetected(false)
+  }
+
+  if (!isEligibleStatus || returnableItems.length === 0) {
+    if (!note && Object.keys(quantityDraft.quantities).length === 0) return null
+    return <p role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning bg-pending-bg px-3 py-2 text-sm text-pending-text">This request is no longer eligible for a return. Your draft is retained and cannot be submitted.<Button type="button" variant="secondary" size="sm" onClick={reset}>Discard return draft</Button></p>
   }
 
   const setQuantity = (itemId: string, value: number, maximum: number) => {
-    setQuantities((current) => ({
-      ...current,
-      [itemId]: Math.max(0, Math.min(Number.isFinite(value) ? value : 0, maximum)),
+    setQuantityDraft((current) => ({
+      baseline: current.baseline ?? createRequestReturnBaseline(request),
+      quantities: {
+        ...current.quantities,
+        [itemId]: Math.max(0, Math.min(Number.isFinite(value) ? value : 0, maximum)),
+      },
     }))
   }
 
   const selectedItems = returnableItems
-    .map((item) => ({ itemId: item.id, quantity: quantities[item.id] ?? 0 }))
+    .map((item) => ({ itemId: item.id, quantity: quantityDraft.quantities[item.id] ?? 0 }))
     .filter((item) => item.quantity > 0)
   const totalReturnQuantity = Number(selectedItems.reduce((total, item) => total + item.quantity, 0).toFixed(3))
 
@@ -90,6 +101,23 @@ export function RequestReturnDialog({ request, trigger }: RequestReturnDialogPro
     }
 
     try {
+      const refreshed = await requestQuery.refetch()
+      const latestRequest = refreshed.data
+      if (refreshed.isError || !latestRequest) {
+        showError('form', getErrorMessage(refreshed.error, { context: 'load' }))
+        return
+      }
+      if ((latestRequest.status !== 'PICKED_UP' && latestRequest.status !== 'COMPLETED') || hasRequestReturnBaselineConflict(quantityDraft, latestRequest)) {
+        setBaselineConflictDetected(true)
+        showError('form', 'This request changed since you started the return. Your quantities are retained; discard them and review the latest request before returning items.')
+        return
+      }
+      const latestReturnable = new Map(latestRequest.items.map((item) => [item.id, Math.max(0, subtractQuantities(item.fulfilledQuantity ?? 0, item.returnedQuantity))]))
+      if (selectedItems.some((item) => !latestReturnable.has(item.itemId) || item.quantity > (latestReturnable.get(item.itemId) ?? 0))) {
+        setBaselineConflictDetected(true)
+        showError('form', 'Available return quantities changed. Your selection is retained; discard it and review the latest request.')
+        return
+      }
       await returnRequestMutation.mutateAsync({
         id: request.id,
         payload: { note: note.trim(), items: selectedItems },
@@ -112,7 +140,7 @@ export function RequestReturnDialog({ request, trigger }: RequestReturnDialogPro
         }
       }}
     >
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
+      {trigger ? <DialogTrigger asChild>{trigger}</DialogTrigger> : null}
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <div className="flex items-start justify-between gap-4">
@@ -129,6 +157,7 @@ export function RequestReturnDialog({ request, trigger }: RequestReturnDialogPro
         </DialogHeader>
 
         <form className="space-y-6" onSubmit={handleSubmit}>
+          {hasBaselineConflict ? <p role="alert" className="rounded-lg border border-warning bg-pending-bg px-3 py-2 text-sm text-pending-text">The request quantities or status changed since this return draft began. Your selected quantities are retained but cannot be submitted. Cancel to discard them, then review the latest request.</p> : null}
           <fieldset className="space-y-3" aria-describedby={errors.items ? 'return-items-error' : undefined}>
             <legend className="flex w-full items-center justify-between gap-3 text-sm font-semibold text-text-primary">
               <span>Items to return</span>
@@ -138,7 +167,7 @@ export function RequestReturnDialog({ request, trigger }: RequestReturnDialogPro
 
             <div className="space-y-2">
               {returnableItems.map((item, index) => {
-                const quantity = quantities[item.id] ?? 0
+                const quantity = quantityDraft.quantities[item.id] ?? 0
                 const checked = quantity > 0
 
                 return (
@@ -247,7 +276,7 @@ export function RequestReturnDialog({ request, trigger }: RequestReturnDialogPro
             ) : null}
 
             <DialogFormActions
-              isSubmitting={returnRequestMutation.isPending}
+              isSubmitting={returnRequestMutation.isPending || requestQuery.isFetching}
               submitLabel="Return selected items"
               submittingLabel="Returning..."
               onCancel={() => setOpen(false)}

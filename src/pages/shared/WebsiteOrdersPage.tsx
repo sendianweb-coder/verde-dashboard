@@ -1,6 +1,6 @@
 import type { ColumnDef } from '@tanstack/react-table'
 import { ArrowUpRight, Package, RefreshCw } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -9,6 +9,7 @@ import { WebsiteOrderStatusBadge } from '@/components/shared/orders/WebsiteOrder
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useImportWebsiteOrders, useWebsiteOrders } from '@/hooks/useWebsiteOrders'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { getErrorMessage } from '@/lib/errors'
 import { hasAdminPowers } from '@/lib/roles'
 import { formatWebsiteDate, formatWebsiteMoney, fulfillmentStatuses, websitePaymentLabel } from '@/lib/websiteOrders'
@@ -19,10 +20,10 @@ export function WebsiteOrdersPage() {
   const role = useAuthStore((state) => state.role)
   const canManage = role === 'STORE_KEEPER' || hasAdminPowers(role)
   const basePath = role === 'STORE_KEEPER' ? '/store-keeper/orders' : '/admin/orders'
-  const [search, setSearch] = useState('')
-  const [status, setStatus] = useState('all')
-  const [pageIndex, setPageIndex] = useState(0)
-  const [pageSize, setPageSize] = useState(20)
+  const [search, setSearch] = usePageSessionState('website-order-search', '')
+  const [status, setStatus] = usePageSessionState('website-order-status', 'all', true, (value) => typeof value === 'string' && (value === 'all' || fulfillmentStatuses.some((option) => option.value === value) || ['refunded', 'failed', 'checkout-draft'].includes(value)) ? value : null)
+  const [pageIndex, setPageIndex] = usePageSessionState('website-order-page', 0, true, (value) => typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null)
+  const [pageSize, setPageSize] = usePageSessionState('website-order-page-size', 20, true, (value) => typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 500 ? value : null)
   const params = { offset: pageIndex * pageSize, limit: pageSize, search: search.trim() || undefined, status: status === 'all' ? undefined : status }
   const ordersQuery = useWebsiteOrders(params)
   const importOrders = useImportWebsiteOrders()

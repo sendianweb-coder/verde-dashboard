@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 
 import { PROJECT_PAGE_SIZE, pageToOffset, type ProjectSectionListState } from '@/lib/projectHub/pagination'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import type { ProjectPageQuery } from '@/types/projectHub'
 
 export type ProjectListSectionKey = 'products' | 'history'
@@ -30,7 +31,7 @@ function createSectionLists(): Record<ProjectListSectionKey, ProjectSectionList>
  * Runs on demand per section, so sections only fetch when open.
  */
 export function useProjectSectionLists() {
-  const [sections, setSections] = useState<Record<ProjectListSectionKey, ProjectSectionList>>(createSectionLists)
+  const [sections, setSections] = usePageSessionState<Record<ProjectListSectionKey, ProjectSectionList>>('project-section-lists', createSectionLists())
   const searchTimers = useRef<Partial<Record<ProjectListSectionKey, number>>>({})
 
   useEffect(() => () => {

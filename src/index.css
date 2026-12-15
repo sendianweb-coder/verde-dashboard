@@ -29,21 +29,21 @@
     margin: 0 !important;
   }
 
-  body:is(.printing-request, .printing-delivery-note, .printing-invoice) #root,
-  body:is(.printing-request, .printing-delivery-note, .printing-invoice) main,
-  body:is(.printing-request, .printing-delivery-note, .printing-invoice) .min-h-screen {
+  body:is(.printing-request, .printing-delivery-note, .printing-invoice, .printing-financial-statement) #root,
+  body:is(.printing-request, .printing-delivery-note, .printing-invoice, .printing-financial-statement) main,
+  body:is(.printing-request, .printing-delivery-note, .printing-invoice, .printing-financial-statement) .min-h-screen {
     min-height: 0 !important;
   }
 
-  body:is(.printing-request, .printing-delivery-note, .printing-invoice) main {
+  body:is(.printing-request, .printing-delivery-note, .printing-invoice, .printing-financial-statement) main {
     padding: 0 !important;
   }
 
-  body:is(.printing-request, .printing-delivery-note, .printing-invoice) * {
+  body:is(.printing-request, .printing-delivery-note, .printing-invoice, .printing-financial-statement) * {
     visibility: hidden;
   }
 
-  body:is(.printing-request, .printing-delivery-note, .printing-invoice) .request-screen-content {
+  body:is(.printing-request, .printing-delivery-note, .printing-invoice, .printing-financial-statement) .request-screen-content {
     display: none !important;
   }
 
@@ -52,11 +52,13 @@
   body.printing-delivery-note #delivery-note-print-content,
   body.printing-delivery-note #delivery-note-print-content *,
   body.printing-invoice #invoice-print-content,
-  body.printing-invoice #invoice-print-content * {
+  body.printing-invoice #invoice-print-content *,
+  body.printing-financial-statement #delivery-financial-statement-print-content,
+  body.printing-financial-statement #delivery-financial-statement-print-content * {
     visibility: visible;
   }
 
-  :is(body.printing-request #request-print-content, body.printing-delivery-note #delivery-note-print-content, body.printing-invoice #invoice-print-content) * {
+  :is(body.printing-request #request-print-content, body.printing-delivery-note #delivery-note-print-content, body.printing-invoice #invoice-print-content, body.printing-financial-statement #delivery-financial-statement-print-content) * {
     box-shadow: none !important;
   }
 
@@ -347,4 +349,46 @@
     height: 4.5mm;
     border-bottom: 1px dotted #62716a;
   }
+
+  body.printing-financial-statement #delivery-financial-statement-print-content {
+    display: block !important; width: 100%; margin: 0; padding: 3mm 4mm;
+    color: #26332e; background: #fff; font: 9pt/1.35 "Inter", Arial, sans-serif;
+  }
+  body.printing-financial-statement:has(> #delivery-financial-statement-print-content[data-paginated]) #root { display: none !important; }
+  body.printing-financial-statement #delivery-financial-statement-print-content[data-paginated] { width: 200mm; padding: 0; }
+  .dfs-page { display: flex; flex-direction: column; box-sizing: border-box; height: 287mm; padding: 3mm 4mm; break-after: page; }
+  .dfs-page:last-child { break-after: auto; }
+  .dfs-page > * { flex-shrink: 0; }
+  .dfs-page > .dfs-signatures { margin-top: auto; }
+  .dfs-header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1.5pt solid #006b43; padding-bottom: 3mm; }
+  .dfs-header h1 { margin: 0; color: #164a36; font-size: 19pt; line-height: 1.15; }
+  .dfs-header p { margin: 1mm 0 0; color: #53625a; }
+  .dfs-header img { width: 17mm; height: 19mm; object-fit: contain; }
+  .dfs-summary, .dfs-meta { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 3mm 0 0; background: #f4f7f4; }
+  .dfs-summary div, .dfs-meta div { min-width: 0; padding: 2.5mm; border-right: 1px solid #d4dfd7; }
+  .dfs-summary dt, .dfs-meta dt { margin-bottom: 1mm; color: #53625a; font-size: 7.5pt; }
+  .dfs-summary dd, .dfs-meta dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .dfs-section { margin-top: 4mm; }
+  .dfs-section h2, .dfs-signatures h2 { margin: 0 0 2mm; color: #164a36; font-size: 10.5pt; }
+  .dfs-meta { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dfs-notice { margin: 2mm 0 0; padding: 2mm; border: 1px solid #e3d4ab; background: #faf7ee; color: #554526; }
+  .dfs-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .dfs-table thead { display: table-header-group; }
+  .dfs-table tr { break-inside: avoid; }
+  .dfs-table th, .dfs-table td { padding: 2mm 1.5mm; border-bottom: 1px solid #d4dfd7; text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
+  .dfs-table th { background: #eaf2ed; color: #164a36; font-size: 7.5pt; }
+  .dfs-table th:first-child { width: 29%; }
+  .dfs-table th:not(:first-child) { width: 14.2%; }
+  .dfs-table td strong, .dfs-sku, .dfs-source { display: block; }
+  .dfs-sku, .dfs-source { color: #53625a; font-size: 7pt; }
+  .dfs-number { text-align: right !important; font-variant-numeric: tabular-nums; }
+  .dfs-total { display: flex; justify-content: space-between; gap: 4mm; padding: 2mm; border-bottom: 1px solid #bacdc0; background: #eaf2ed; color: #164a36; }
+  .dfs-caveat { margin: 1.5mm 0 0; color: #53625a; font-size: 7.5pt; }
+  .dfs-note { min-height: 8mm; margin: 0; padding: 2mm; background: #f4f7f4; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .dfs-signatures { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5mm; margin-top: 4mm; padding-top: 3mm; border-top: 1.5pt solid #006b43; break-inside: avoid; }
+  .dfs-signatures > div { min-width: 0; }
+  .dfs-signatures h2 { min-height: 6mm; }
+  .dfs-signatures p { margin: 0 0 1mm; }
+  .dfs-signatures span { display: block; margin-top: 1.5mm; font-size: 7.5pt; }
+  .dfs-signatures i { display: block; height: 5mm; border-bottom: 1px dotted #728378; }
 }

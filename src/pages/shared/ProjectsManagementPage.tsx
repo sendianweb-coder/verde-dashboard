@@ -1,7 +1,7 @@
 import type { ColumnDef } from '@tanstack/react-table'
 import type { FormEvent } from 'react'
-import { useDeferredValue, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Eye, Filter, MoreHorizontal, Pencil, Power, Shapes, UsersRound } from 'lucide-react'
 
@@ -24,6 +24,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { useCreateProject, useDeactivateProject, useProjects, useUpdateProject } from '@/hooks/useProjects'
 import { useAssignableProjectUsers } from '@/hooks/useUsers'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { getErrorMessage } from '@/lib/errors'
 import { hasAdminPowers } from '@/lib/roles'
 import { cn } from '@/lib/utils'
@@ -53,6 +54,15 @@ const projectDateFormatter = new Intl.DateTimeFormat('en-US', {
   year: 'numeric',
 })
 const EMPTY_ASSIGNABLE_USERS: AssignableUserOption[] = []
+type ProjectDraft = { name: string; description: string; client: string; location: string; projectType: string; assignedUserIds: string[] }
+type ProjectEditDraft = ProjectDraft & { expectedUpdatedAt: string }
+const EMPTY_PROJECT_DRAFT: ProjectDraft = { name: '', description: '', client: '', location: '', projectType: '', assignedUserIds: [] }
+const EMPTY_PROJECT_EDIT_DRAFT: ProjectEditDraft = { ...EMPTY_PROJECT_DRAFT, expectedUpdatedAt: '' }
+const validateProjectEditDraft = (value: unknown): ProjectEditDraft | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as Partial<ProjectEditDraft>
+  return ['name', 'description', 'client', 'location', 'projectType', 'expectedUpdatedAt'].every((key) => typeof candidate[key as keyof ProjectEditDraft] === 'string') && Array.isArray(candidate.assignedUserIds) && candidate.assignedUserIds.every((id) => typeof id === 'string') ? candidate as ProjectEditDraft : null
+}
 
 interface ProjectsManagementPageProps {
   projectDetailBasePath: string
@@ -130,7 +140,9 @@ interface AssignedUsersFieldProps {
 }
 
 function AssignedUsersField({ idPrefix, selectedUserIds, initialUsers = EMPTY_ASSIGNABLE_USERS, disabled, onToggle }: AssignedUsersFieldProps) {
-  const [search, setSearch] = useState('')
+  const [assignmentBrowse, setAssignmentBrowse] = usePageSessionState(`project-assignment-search:${idPrefix}`, { search: '' })
+  const search = assignmentBrowse.search
+  const setSearch = (value: string) => setAssignmentBrowse((current) => ({ ...current, search: value }))
   const deferredSearch = useDeferredValue(search)
   const usersQuery = useAssignableProjectUsers({ search: deferredSearch.trim() || undefined, limit: 20, offset: 0 })
   const users = usersQuery.data?.data ?? []
@@ -197,28 +209,55 @@ function AssignedUsersField({ idPrefix, selectedUserIds, initialUsers = EMPTY_AS
 }
 
 export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManagementPageProps) {
+  const location = useLocation()
   const currentUserRole = useAuthStore((state) => state.user?.role)
   const canManageProjectDetails = hasAdminPowers(currentUserRole) || currentUserRole === 'STORE_KEEPER' || currentUserRole === 'EMPLOYEE'
   const canManageAssignments = hasAdminPowers(currentUserRole)
-  const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(false)
-  const [newProjectName, setNewProjectName] = useState('')
-  const [newProjectDescription, setNewProjectDescription] = useState('')
-  const [newProjectClient, setNewProjectClient] = useState('')
-  const [newProjectLocation, setNewProjectLocation] = useState('')
-  const [newProjectType, setNewProjectType] = useState('')
-  const [newProjectAssignedUserIds, setNewProjectAssignedUserIds] = useState<string[]>([])
-  const [editingProject, setEditingProject] = useState<Project | null>(null)
-  const [projectPendingDeactivation, setProjectPendingDeactivation] = useState<Project | null>(null)
-  const [updatedProjectName, setUpdatedProjectName] = useState('')
-  const [updatedProjectDescription, setUpdatedProjectDescription] = useState('')
-  const [updatedProjectClient, setUpdatedProjectClient] = useState('')
-  const [updatedProjectLocation, setUpdatedProjectLocation] = useState('')
-  const [updatedProjectType, setUpdatedProjectType] = useState('')
-  const [updatedProjectAssignedUserIds, setUpdatedProjectAssignedUserIds] = useState<string[]>([])
-  const [statusFilter, setStatusFilter] = useState<ProjectStatusFilter>('all')
-  const [dateFilter, setDateFilter] = useState<ProjectDateFilter>('all')
-
   const projectsQuery = useProjects()
+  const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(false)
+  const [createDraft, setCreateDraft, clearCreateDraft] = usePageSessionState<ProjectDraft>('project-create', EMPTY_PROJECT_DRAFT)
+  const newProjectName = createDraft.name
+  const newProjectDescription = createDraft.description
+  const newProjectClient = createDraft.client
+  const newProjectLocation = createDraft.location
+  const newProjectType = createDraft.projectType
+  const newProjectAssignedUserIds = createDraft.assignedUserIds
+  const setNewProjectName = (value: string) => setCreateDraft((current) => ({ ...current, name: value }))
+  const setNewProjectDescription = (value: string) => setCreateDraft((current) => ({ ...current, description: value }))
+  const setNewProjectClient = (value: string) => setCreateDraft((current) => ({ ...current, client: value }))
+  const setNewProjectLocation = (value: string) => setCreateDraft((current) => ({ ...current, location: value }))
+  const setNewProjectType = (value: string) => setCreateDraft((current) => ({ ...current, projectType: value }))
+  const setNewProjectAssignedUserIds = (value: string[]) => setCreateDraft((current) => ({ ...current, assignedUserIds: value }))
+  const [editingProjectId, setEditingProjectId, clearEditingProjectId] = usePageSessionState<string | null>('project-edit-target', null, true, (value) => value === null || typeof value === 'string' ? value : null)
+  const editingProject = useMemo(() => projectsQuery.data?.find((project) => project.id === editingProjectId) ?? null, [editingProjectId, projectsQuery.data])
+  const [projectPendingDeactivation, setProjectPendingDeactivation] = useState<Project | null>(null)
+  const editInitial = useMemo<ProjectEditDraft>(() => editingProject ? {
+    name: editingProject.name, description: editingProject.description ?? '', client: editingProject.client ?? '',
+    location: editingProject.location ?? '', projectType: editingProject.projectType ?? '', assignedUserIds: getProjectAssignmentIds(editingProject), expectedUpdatedAt: editingProject.updatedAt,
+  } : EMPTY_PROJECT_EDIT_DRAFT, [editingProject])
+  const [editDraft, setEditDraft, clearEditDraft] = usePageSessionState<ProjectEditDraft>(`project-edit:${editingProjectId ?? 'none'}`, editInitial, true, validateProjectEditDraft)
+  useEffect(() => {
+    if (editingProject && !editDraft.expectedUpdatedAt) setEditDraft(editInitial)
+  }, [editDraft.expectedUpdatedAt, editInitial, editingProject, setEditDraft])
+  const editConflict = Boolean(editingProjectId && (!editingProject || (editDraft.expectedUpdatedAt && editDraft.expectedUpdatedAt !== editingProject.updatedAt)))
+  const updatedProjectName = editDraft.name
+  const updatedProjectDescription = editDraft.description
+  const updatedProjectClient = editDraft.client
+  const updatedProjectLocation = editDraft.location
+  const updatedProjectType = editDraft.projectType
+  const updatedProjectAssignedUserIds = editDraft.assignedUserIds
+  const setUpdatedProjectName = (value: string) => setEditDraft((current) => ({ ...current, name: value }))
+  const setUpdatedProjectDescription = (value: string) => setEditDraft((current) => ({ ...current, description: value }))
+  const setUpdatedProjectClient = (value: string) => setEditDraft((current) => ({ ...current, client: value }))
+  const setUpdatedProjectLocation = (value: string) => setEditDraft((current) => ({ ...current, location: value }))
+  const setUpdatedProjectType = (value: string) => setEditDraft((current) => ({ ...current, projectType: value }))
+  const setUpdatedProjectAssignedUserIds = (value: string[]) => setEditDraft((current) => ({ ...current, assignedUserIds: value }))
+  const [filters, setFilters] = usePageSessionState('project-list-filters', { status: 'all' as ProjectStatusFilter, date: 'all' as ProjectDateFilter })
+  const statusFilter = filters.status
+  const dateFilter = filters.date
+  const setStatusFilter = (status: ProjectStatusFilter) => setFilters((current) => ({ ...current, status }))
+  const setDateFilter = (date: ProjectDateFilter) => setFilters((current) => ({ ...current, date }))
+
   const createProjectMutation = useCreateProject()
   const updateProjectMutation = useUpdateProject()
   const deactivateProjectMutation = useDeactivateProject()
@@ -303,7 +342,7 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
         cell: ({ row }) => (
           <div className="flex items-center justify-end gap-1">
             <Button asChild type="button" variant="outline" size="sm" className="h-8">
-              <Link to={`${projectDetailBasePath}/${row.original.id}`}>
+              <Link to={`${projectDetailBasePath}/${row.original.id}`} state={{ returnTo: location.pathname + location.search }}>
                 <Eye className="size-4" />
                 View
               </Link>
@@ -318,15 +357,7 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
                 <DropdownMenuContent align="end" className="w-44">
                   <DropdownMenuLabel>Actions</DropdownMenuLabel>
                   <DropdownMenuItem
-                    onSelect={() => {
-                      setEditingProject(row.original)
-                      setUpdatedProjectName(row.original.name)
-                      setUpdatedProjectDescription(row.original.description ?? '')
-                      setUpdatedProjectClient(row.original.client ?? '')
-                      setUpdatedProjectLocation(row.original.location ?? '')
-                      setUpdatedProjectType(row.original.projectType ?? '')
-                      setUpdatedProjectAssignedUserIds(getProjectAssignmentIds(row.original))
-                    }}
+                    onSelect={() => setEditingProjectId(row.original.id)}
                   >
                     <Pencil className="size-4" />
                     Edit project
@@ -347,7 +378,7 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
         ),
       },
     ],
-    [canManageProjectDetails, projectDetailBasePath],
+    [canManageProjectDetails, location.pathname, location.search, projectDetailBasePath, setEditingProjectId],
   )
 
   const handleCreateProject = async (event: FormEvent<HTMLFormElement>) => {
@@ -374,12 +405,7 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
       await createProjectMutation.mutateAsync({
         ...payload,
       })
-      setNewProjectName('')
-      setNewProjectDescription('')
-      setNewProjectClient('')
-      setNewProjectLocation('')
-      setNewProjectType('')
-      setNewProjectAssignedUserIds([])
+      clearCreateDraft()
       setIsCreateProjectOpen(false)
       toast.success('Project created')
     } catch (error) {
@@ -387,10 +413,12 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
     }
   }
 
+  const closeEditProject = () => { clearEditDraft(); clearEditingProjectId() }
+
   const handleUpdateProject = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
 
-    if (!editingProject) {
+    if (!editingProject || !editingProjectId || !editDraft.expectedUpdatedAt) {
       return
     }
 
@@ -401,8 +429,14 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
     }
 
     try {
+      const refreshed = await projectsQuery.refetch()
+      const latestProject = refreshed.data?.find((project) => project.id === editingProjectId)
+      if (refreshed.isError || !latestProject || latestProject.updatedAt !== editDraft.expectedUpdatedAt) {
+        toast.error('This project changed while you were editing. Your draft is retained; cancel to discard it.')
+        return
+      }
       await updateProjectMutation.mutateAsync({
-        id: editingProject.id,
+        id: latestProject.id,
         payload: {
           name: trimmedName,
           description: optionalProjectField(updatedProjectDescription),
@@ -412,13 +446,7 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
           ...(canManageAssignments ? { assignedUserIds: updatedProjectAssignedUserIds } : {}),
         },
       })
-      setEditingProject(null)
-      setUpdatedProjectName('')
-      setUpdatedProjectDescription('')
-      setUpdatedProjectClient('')
-      setUpdatedProjectLocation('')
-      setUpdatedProjectType('')
-      setUpdatedProjectAssignedUserIds([])
+      closeEditProject()
       toast.success('Project updated')
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'update' }))
@@ -438,6 +466,8 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
           ) : null
         }
       />
+
+      {editingProjectId && !projectsQuery.isLoading && !projectsQuery.isError && !editingProject ? <p role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning bg-pending-bg px-3 py-2 text-sm text-pending-text">The project for this retained edit is no longer available. Your draft is still in this tab.<Button type="button" variant="secondary" size="sm" onClick={closeEditProject}>Discard draft</Button></p> : null}
 
       <DataTable
         data={filteredProjects}
@@ -502,12 +532,7 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
         onOpenChange={(open) => {
           setIsCreateProjectOpen(open)
           if (!open) {
-            setNewProjectName('')
-            setNewProjectDescription('')
-            setNewProjectClient('')
-            setNewProjectLocation('')
-            setNewProjectType('')
-            setNewProjectAssignedUserIds([])
+            clearCreateDraft()
           }
         }}
       >
@@ -605,18 +630,8 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
       </Dialog>
 
       <Dialog
-        open={Boolean(editingProject)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setEditingProject(null)
-            setUpdatedProjectName('')
-            setUpdatedProjectDescription('')
-            setUpdatedProjectClient('')
-            setUpdatedProjectLocation('')
-            setUpdatedProjectType('')
-            setUpdatedProjectAssignedUserIds([])
-          }
-        }}
+        open={Boolean(editingProjectId && editingProject)}
+        onOpenChange={(open) => { if (!open) closeEditProject() }}
       >
         <DialogContent>
           <DialogHeader>
@@ -625,6 +640,7 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
           </DialogHeader>
 
           <form className="space-y-4" onSubmit={handleUpdateProject}>
+            {editConflict ? <p role="alert" className="rounded-lg border border-warning bg-pending-bg px-3 py-2 text-sm text-pending-text">This project changed since the draft was started. Your edits are retained but cannot be saved over the newer project. Cancel to discard this draft.</p> : null}
             <div>
               <label htmlFor="update-project-name" className="mb-1.5 block text-sm font-medium text-text-primary">
                 Project name
@@ -711,7 +727,7 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
               isSubmitting={updateProjectMutation.isPending}
               submitLabel="Save Changes"
               submittingLabel="Saving..."
-              onCancel={() => setEditingProject(null)}
+              onCancel={closeEditProject}
             />
           </form>
         </DialogContent>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useForm, type SubmitErrorHandler } from 'react-hook-form'
+import { useForm, useWatch, type SubmitErrorHandler } from 'react-hook-form'
 import { Box, Image, Info, Package, Settings, Tag } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input'
 import { useCategories } from '@/hooks/useCategories'
 import { useProduct, useRetryProductWordPressSync, useUpdateProduct, useVerifyProductGallery } from '@/hooks/useProducts'
 import { useUploadGalleryImage } from '@/hooks/useInventoryWorkbook'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { getErrorMessage } from '@/lib/errors'
 import { buildUpdateProductPayload, getFirstInvalidProductField, getProductEditDefaults, getProductEditSection, hasProductChanges, parseOptionalNumberInput, productEditSections, validateProductImage, type ProductEditSection } from '@/lib/productEdit'
 import { getProductImageDrafts, hasProductGalleryChanges, MAX_PRODUCT_IMAGES, prepareProductGallery, type CachedProductUpload, type ProductImageDraft } from '@/lib/productEditGallery'
@@ -37,6 +38,50 @@ const formatPrice = (value: number | string | null | undefined) => {
 const errorCode = (error: unknown) => typeof error === 'object' && error !== null && 'response' in error
   ? (error as { response?: { data?: { code?: string } } }).response?.data?.code : undefined
 
+type SafeProductEditValues = Partial<Omit<UpdateProductFormValues, 'imageUrl'>>
+type SafeProductImageDraft = Pick<ProductImageDraft, 'id' | 'url' | 'name'> & Partial<Pick<ProductImageDraft, 'key'>>
+type StoredProductEditDraft = { productId: string; expectedUpdatedAt: string; values: SafeProductEditValues; section: ProductEditSection; images?: SafeProductImageDraft[]; filesOmitted?: boolean; galleryRevision: number }
+const productEditTextFields = ['name', 'sku', 'categoryId', 'slug', 'description', 'shortDescription', 'latinName', 'potSize', 'height', 'unitOfMeasure', 'shape', 'origin', 'colorType', 'potType', 'tags', 'brand', 'attributesJson', 'metaJson', 'purchaseNote', 'shippingClass'] as const
+const productEditNumberFields = ['regularPrice', 'salePrice', 'lowStockAmount', 'weightKg', 'lengthCm', 'widthCm', 'heightCm', 'position'] as const
+
+function validateProductEditValues(value: unknown, canEditPricing = true): SafeProductEditValues | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as Record<string, unknown>
+  const safe: Record<string, unknown> = {}
+  for (const field of productEditTextFields) if (typeof candidate[field] === 'string') safe[field] = candidate[field]
+  for (const field of productEditNumberFields) {
+    if (!canEditPricing && (field === 'regularPrice' || field === 'salePrice')) continue
+    if (field === 'regularPrice' ? typeof candidate[field] === 'number' && Number.isFinite(candidate[field]) : candidate[field] === null || typeof candidate[field] === 'number' && Number.isFinite(candidate[field])) safe[field] = candidate[field]
+  }
+  for (const field of ['backordersAllowed', 'published', 'featured', 'allowReviews'] as const) if (typeof candidate[field] === 'boolean') safe[field] = candidate[field]
+  if (candidate.catalogVisibility === 'visible' || candidate.catalogVisibility === 'hidden' || candidate.catalogVisibility === '__default__') safe.catalogVisibility = candidate.catalogVisibility
+  if (typeof candidate.expectedUpdatedAt === 'string') safe.expectedUpdatedAt = candidate.expectedUpdatedAt
+  return safe as SafeProductEditValues
+}
+
+function validateStoredProductEditDraft(value: unknown): StoredProductEditDraft | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as Partial<StoredProductEditDraft>
+  const sectionIsValid = productEditSections.some((entry) => entry.id === candidate.section)
+  if (typeof candidate.productId !== 'string' || typeof candidate.expectedUpdatedAt !== 'string' || !sectionIsValid || !Number.isSafeInteger(candidate.galleryRevision) || (candidate.galleryRevision ?? -1) < 0) return null
+  const values = validateProductEditValues(candidate.values)
+  if (!values) return null
+  if (candidate.images !== undefined && (!Array.isArray(candidate.images) || candidate.images.length > MAX_PRODUCT_IMAGES || candidate.images.some((image) => {
+    if (!image || typeof image !== 'object' || typeof image.id !== 'string' || typeof image.url !== 'string' || typeof image.name !== 'string' || image.key !== undefined && typeof image.key !== 'string') return true
+    try { const url = new URL(image.url); return url.protocol !== 'http:' && url.protocol !== 'https:' } catch { return true }
+  }))) return null
+  const images = candidate.images?.map(({ id, key, url, name }) => ({ id, ...(key ? { key } : {}), url, name }))
+  return {
+    productId: candidate.productId,
+    expectedUpdatedAt: candidate.expectedUpdatedAt,
+    values,
+    section: candidate.section as ProductEditSection,
+    ...(images ? { images } : {}),
+    ...(candidate.filesOmitted === true ? { filesOmitted: true } : {}),
+    galleryRevision: candidate.galleryRevision as number,
+  }
+}
+
 export function EditProductDialog({ open, productId, canEditPricing = true, onOpenChange }: EditProductDialogProps) {
   const productQuery = useProduct(productId)
   const categoriesQuery = useCategories()
@@ -44,6 +89,8 @@ export function EditProductDialog({ open, productId, canEditPricing = true, onOp
   const uploadMutation = useUploadGalleryImage()
   const verifyMutation = useVerifyProductGallery()
   const retrySyncMutation = useRetryProductWordPressSync()
+  const [storedDraft, setStoredDraft, clearStoredDraft, storedDraftRestored] = usePageSessionState<StoredProductEditDraft | null>(`product-edit-draft:${productId}`, null, true, validateStoredProductEditDraft)
+  const resettingDraft = useRef(false)
   const [defaults, setDefaults] = useState<UpdateProductFormValues | null>(null)
   const [section, setSection] = useState<ProductEditSection>('general')
   const [images, setImages] = useState<ProductImageDraft[]>([])
@@ -65,9 +112,10 @@ export function EditProductDialog({ open, productId, canEditPricing = true, onOp
   const stagedImages = useRef(new Map<File, CachedProductUpload>())
   const previewUrls = useRef(new Set<string>())
   const saveLock = useRef(false)
-  const { register, handleSubmit, reset, setValue, setFocus, formState: { errors, isDirty } } = useForm<UpdateProductFormValues>({
+  const { register, handleSubmit, reset, setValue, setFocus, control, formState: { errors, isDirty } } = useForm<UpdateProductFormValues>({
     resolver: zodResolver(updateProductSchema), mode: 'onSubmit', shouldFocusError: false,
   })
+  const watchedValues = useWatch({ control })
 
   const resetGallery = (product: Product) => {
     const drafts = getProductImageDrafts(product)
@@ -108,11 +156,23 @@ export function EditProductDialog({ open, productId, canEditPricing = true, onOp
     }
     if (initialized.current || productQuery.isFetching || categoriesQuery.isLoading || !productQuery.data || !categoriesQuery.data) return
     const initialValues = getProductEditDefaults(productQuery.data, productQuery.data.salePrice ?? null)
+    const savedDraft = storedDraftRestored && storedDraft?.productId === productId ? storedDraft : null
+    resettingDraft.current = true
     reset(initialValues)
-    setDefaults(initialValues)
     resetGallery(productQuery.data)
+    if (savedDraft) {
+      const expectedUpdatedAt = savedDraft.expectedUpdatedAt
+      const safeValues = validateProductEditValues(savedDraft.values, canEditPricing) ?? {}
+      reset({ ...initialValues, ...safeValues, expectedUpdatedAt }, { keepDefaultValues: true })
+      setDefaults({ ...initialValues, expectedUpdatedAt })
+      setSection(savedDraft.section)
+      if (savedDraft.images) setImages(savedDraft.images)
+      if (savedDraft.filesOmitted) setUploadError('Selected image files are not retained after leaving this page. Add them again before saving the gallery.')
+      setGalleryRevision(savedDraft.galleryRevision)
+    } else setDefaults(initialValues)
+    queueMicrotask(() => { resettingDraft.current = false })
     initialized.current = true
-  }, [open, productQuery.data, productQuery.isFetching, categoriesQuery.data, categoriesQuery.isLoading, reset])
+  }, [canEditPricing, open, productId, productQuery.data, productQuery.isFetching, categoriesQuery.data, categoriesQuery.isLoading, reset, storedDraft, storedDraftRestored])
 
   const currentUpdatedAt = productQuery.data?.updatedAt
   useEffect(() => {
@@ -121,10 +181,34 @@ export function EditProductDialog({ open, productId, canEditPricing = true, onOp
 
   const galleryDirty = hasProductGalleryChanges(images, baselineImages)
   const dirty = isDirty || galleryDirty
+  useEffect(() => {
+    if (!open || !defaults || resettingDraft.current) return
+    const values = validateProductEditValues(watchedValues, canEditPricing)
+    if (!values) return
+    const hasFormChanges = Object.entries(values).some(([field, value]) => field !== 'expectedUpdatedAt' && !Object.is(value, defaults[field as keyof UpdateProductFormValues]))
+    if (!hasFormChanges && !galleryDirty) {
+      clearStoredDraft()
+      return
+    }
+    const filesOmitted = images.some((image) => Boolean(image.file))
+    const storedImages = galleryDirty && !filesOmitted
+      ? images.map(({ id, key, url, name }) => ({ id, ...(key ? { key } : {}), url, name }))
+      : undefined
+    setStoredDraft({
+      productId,
+      expectedUpdatedAt: defaults.expectedUpdatedAt,
+      values,
+      section,
+      ...(storedImages ? { images: storedImages } : {}),
+      ...(filesOmitted ? { filesOmitted: true } : {}),
+      galleryRevision,
+    })
+  }, [canEditPricing, clearStoredDraft, defaults, galleryDirty, galleryRevision, images, open, productId, section, setStoredDraft, watchedValues])
   const isSaving = saving || updateMutation.isPending || uploadMutation.isPending || verifyMutation.isPending
   const disabled = isSaving || !defaults
   const closeEditor = () => {
     const returnFocus = returnFocusRef.current
+    clearStoredDraft()
     onOpenChange(false)
     window.requestAnimationFrame(() => { if (returnFocus?.isConnected) returnFocus.focus() })
   }
@@ -204,6 +288,11 @@ export function EditProductDialog({ open, productId, canEditPricing = true, onOp
   }
   const submit = async (values: UpdateProductFormValues) => {
     if (!defaults || saveLock.current) return
+    if (defaults.expectedUpdatedAt !== currentUpdatedAt) {
+      setConflict(true)
+      toast.error('Product changed elsewhere. Reload saved values before saving; your draft remains here.')
+      return
+    }
     saveLock.current = true
     setSaving(true)
     try {
@@ -267,9 +356,12 @@ export function EditProductDialog({ open, productId, canEditPricing = true, onOp
       throw new Error('Unable to reload the latest product.')
     }
     const fresh = getProductEditDefaults(latestProduct.data, latestProduct.data.salePrice ?? null)
+    resettingDraft.current = true
     reset(fresh)
     setDefaults(fresh)
     resetGallery(latestProduct.data)
+    clearStoredDraft()
+    queueMicrotask(() => { resettingDraft.current = false })
     setConflict(false)
   }
 

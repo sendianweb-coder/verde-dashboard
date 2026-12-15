@@ -1,5 +1,5 @@
 import type { ColumnDef, SortingState } from '@tanstack/react-table'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState, type SetStateAction } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Check, CheckCircle2, Eye, Filter, PackageCheck, Undo2, X } from 'lucide-react'
@@ -25,12 +25,14 @@ import { useAdminRequestQueue, useBulkUpdateRequestStatus } from '@/hooks/useAdm
 import { useApproveRequest, useCompleteRequest, usePickupRequest, useRejectRequest } from '@/hooks/useRequests'
 import { useProjects } from '@/hooks/useProjects'
 import { useUsers } from '@/hooks/useUsers'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { getErrorMessage } from '@/lib/errors'
 import type { BulkRequestStatusPayload, BulkRequestStatusResultItem } from '@/types/admin'
 import type { InternalRequest, RequestStatus } from '@/types/request'
 
 const DEFAULT_PAGE_SIZE = 20
 const PAGE_SIZE_OPTIONS = [5, 10, 20, 50]
+const EMPTY_REQUEST_COMMENT_DRAFTS = { bulkComment: '', rejectCommentsByRequestId: {} as Record<string, string> }
 
 const requestDateFormatter = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -95,15 +97,24 @@ function formatBulkFailureDescription(results: BulkRequestStatusResultItem[]) {
 
 export function AdminRequestsPage() {
   const navigate = useNavigate()
-  const [status, setStatus] = useState<'ALL' | RequestStatus>('ALL')
-  const [projectId, setProjectId] = useState('')
-  const [requesterId, setRequesterId] = useState('')
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
+  const [browse, setBrowse] = usePageSessionState('request-queue', { status: 'ALL' as 'ALL' | RequestStatus, projectId: '', requesterId: '', page: 1, pageSize: DEFAULT_PAGE_SIZE })
+  const status = browse.status
+  const projectId = browse.projectId
+  const requesterId = browse.requesterId
+  const page = browse.page
+  const pageSize = browse.pageSize
+  const setStatus = (value: 'ALL' | RequestStatus) => setBrowse((current) => ({ ...current, status: value }))
+  const setProjectId = (value: string) => setBrowse((current) => ({ ...current, projectId: value }))
+  const setRequesterId = (value: string) => setBrowse((current) => ({ ...current, requesterId: value }))
+  const setPage = (value: number) => setBrowse((current) => ({ ...current, page: value }))
+  const setPageSize = (value: number) => setBrowse((current) => ({ ...current, pageSize: value }))
+  const [commentDrafts, setCommentDrafts] = usePageSessionState('request-comments', EMPTY_REQUEST_COMMENT_DRAFTS)
+  const bulkComment = commentDrafts.bulkComment
+  const rejectCommentsByRequestId = commentDrafts.rejectCommentsByRequestId
+  const setBulkComment = (value: string) => setCommentDrafts((current) => ({ ...current, bulkComment: value }))
+  const setRejectCommentsByRequestId = useCallback((value: SetStateAction<Record<string, string>>) => setCommentDrafts((current) => ({ ...current, rejectCommentsByRequestId: typeof value === 'function' ? value(current.rejectCommentsByRequestId) : value })), [setCommentDrafts])
   const [selectedRequestIds, setSelectedRequestIds] = useState<string[]>([])
   const [bulkStatus, setBulkStatus] = useState<BulkRequestStatusPayload['status']>('APPROVED')
-  const [bulkComment, setBulkComment] = useState('')
-  const [rejectCommentsByRequestId, setRejectCommentsByRequestId] = useState<Record<string, string>>({})
 
   const sortingState: SortingState = useMemo(() => [{ id: 'createdAt', desc: true }], [])
   const handleSortingChange = useCallback(() => {}, [])
@@ -159,12 +170,13 @@ export function AdminRequestsPage() {
         id: request.id,
         payload: { comment: trimmedComment },
       })
+      setRejectCommentsByRequestId((current) => Object.fromEntries(Object.entries(current).filter(([id]) => id !== request.id)))
       toast.success('Request rejected')
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'reject' }))
       throw error
     }
-  }, [rejectRequestMutation])
+  }, [rejectRequestMutation, setRejectCommentsByRequestId])
 
   const handlePickup = useCallback(async (request: InternalRequest) => {
     try {

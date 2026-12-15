@@ -1,10 +1,11 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Download, Eye, EyeOff, KeyRound, Menu, Search, Settings, User } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { Download, Eye, EyeOff, KeyRound, Menu, Settings, User } from 'lucide-react'
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
+import { GlobalSearch } from '@/components/layout/GlobalSearch'
 import { InstallHelpDialog } from '@/components/pwa/InstallHelpDialog'
 import { DialogFormActions } from '@/components/shared/DialogFormActions'
 import { FormField } from '@/components/shared/FormField'
@@ -36,7 +37,6 @@ export function Topbar({ onOpenMobileNav }: TopbarProps) {
   const logoutMutation = useLogout()
   const changePasswordMutation = useChangePassword()
   const { state: installState, requestInstall } = useInstallState()
-  const [searchQuery, setSearchQuery] = useState('')
   const [isProfileOpen, setIsProfileOpen] = useState(false)
   const [isInstallHelpOpen, setIsInstallHelpOpen] = useState(false)
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false)
@@ -77,17 +77,6 @@ export function Topbar({ onOpenMobileNav }: TopbarProps) {
     }
   }
 
-  const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const query = searchQuery.trim()
-
-    if (!query || user?.role !== 'EMPLOYEE') {
-      return
-    }
-
-    navigate(`/employee/requests/new?search=${encodeURIComponent(query)}`)
-  }
-
   const closeChangePasswordDialog = () => {
     setIsChangePasswordOpen(false)
     setShowCurrentPassword(false)
@@ -112,7 +101,7 @@ export function Topbar({ onOpenMobileNav }: TopbarProps) {
   return (
     <>
       <header className="flex h-15 items-center justify-between border-b border-border bg-background px-4 lg:px-6">
-        <div className="flex items-center gap-3">
+        <div className="mr-3 flex min-w-0 flex-1 items-center gap-3">
           <Button
             type="button"
             variant="ghost"
@@ -124,16 +113,7 @@ export function Topbar({ onOpenMobileNav }: TopbarProps) {
             <Menu className="h-5 w-5" />
           </Button>
 
-          <form role="search" className="relative w-52 sm:w-64" onSubmit={handleSearchSubmit}>
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
-            <Input
-              aria-label="Search product catalog"
-              placeholder="Search products..."
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              className="h-9 rounded-lg border-border bg-surface pl-9 text-sm text-text-primary placeholder:text-text-muted"
-            />
-          </form>
+          {user ? <GlobalSearch key={`${user.id}:${user.role}`} userId={user.id} role={user.role} /> : null}
         </div>
 
         <div className="flex items-center gap-3">

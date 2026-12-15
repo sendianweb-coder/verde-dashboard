@@ -37,9 +37,11 @@ import {
   useUploadInventoryWorkbookImport,
 } from '@/hooks/useInventoryWorkbookImport'
 import { getErrorMessage } from '@/lib/errors'
+import { getPageSessionStorage, readPageSessionState, removePageSessionState, writePageSessionState } from '@/lib/pageSessionState'
 import { prepareWorkbookUpload } from '@/lib/inventoryGrid/import/prepareWorkbookUpload'
 import type { PreparedImageUploadEntry } from '@/lib/inventoryGrid/import/prepareWorkbookUpload'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/store/authStore'
 import type {
   ImportField,
   ImportPreviewRequest,
@@ -643,57 +645,53 @@ const SampleTable = ({ sheet }: { sheet: UploadedSheet }) => {
   )
 }
 
-const WIZARD_STORAGE_KEY = 'verde-workbook-import-wizard'
-
 interface StoredWizardState {
   jobId: string
   uploadResult: UploadInventoryWorkbookImportResult
   sheetStates: Record<number, SheetState>
   preview: ImportPreviewSummary | null
+  step: 2 | 3
+  rowOffset: number
+  rowStatus: ImportRowStatus | ''
+  previewSheetIndex: number | null
 }
 
-const readStoredWizardState = (jobId: string): StoredWizardState | null => {
-  if (typeof window === 'undefined') return null
-  try {
-    const raw = window.sessionStorage.getItem(WIZARD_STORAGE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as StoredWizardState
-    return parsed.jobId === jobId ? parsed : null
-  } catch {
-    return null
-  }
+const wizardScope = (jobId: string, actorId: string, role: string) => ({
+  actorId,
+  role,
+  route: '/admin/inventory-import',
+  entity: `workbook-import:${jobId}`,
+})
+
+const readStoredWizardState = (jobId: string, actorId: string, role: string): StoredWizardState | null => {
+  const stored = readPageSessionState<StoredWizardState>(getPageSessionStorage(), wizardScope(jobId, actorId, role))
+  return stored && stored.jobId === jobId && stored.uploadResult?.job?.id === jobId && Array.isArray(stored.uploadResult.sheets) && stored.sheetStates && typeof stored.sheetStates === 'object'
+    ? stored
+    : null
 }
 
-const writeStoredWizardState = (state: StoredWizardState): void => {
-  if (typeof window === 'undefined') return
-  try {
-    window.sessionStorage.setItem(WIZARD_STORAGE_KEY, JSON.stringify(state))
-  } catch {
-    // Storage can be unavailable (private mode/quota); server state remains authoritative.
-  }
+const writeStoredWizardState = (state: StoredWizardState, actorId: string, role: string): void => {
+  writePageSessionState(getPageSessionStorage(), wizardScope(state.jobId, actorId, role), state)
 }
 
-const clearStoredWizardState = (): void => {
-  if (typeof window === 'undefined') return
-  try {
-    window.sessionStorage.removeItem(WIZARD_STORAGE_KEY)
-  } catch {
-    // Ignore storage cleanup failures.
-  }
+const clearStoredWizardState = (jobId: string | null, actorId: string, role: string): void => {
+  if (jobId) removePageSessionState(getPageSessionStorage(), wizardScope(jobId, actorId, role))
 }
 
 export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
+  const actorId = useAuthStore((state) => state.user?.id ?? '')
+  const role = useAuthStore((state) => state.user?.role ?? '')
   const resumedJobId = searchParams.get('job')
   const restoredState = useMemo(
-    () => (resumedJobId ? readStoredWizardState(resumedJobId) : null),
-    [resumedJobId],
+    () => (resumedJobId && actorId && role ? readStoredWizardState(resumedJobId, actorId, role) : null),
+    [actorId, resumedJobId, role],
   )
   const categoriesQuery = useCategories()
   const uploadMutation = useUploadInventoryWorkbookImport()
   const [step, setStep] = useState<1 | 2 | 3 | 4>(
-    restoredState?.preview ? 3 : restoredState ? 2 : resumedJobId ? 4 : 1,
+    restoredState?.step ?? (restoredState?.preview ? 3 : restoredState ? 2 : resumedJobId ? 4 : 1),
   )
   const [file, setFile] = useState<File | null>(null)
   const [uploadResult, setUploadResult] = useState<UploadInventoryWorkbookImportResult | null>(
@@ -705,9 +703,10 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
   const showActionError = (message: string) => {
     toast.error(message, { closeButton: true, duration: Infinity })
   }
-  const [rowOffset, setRowOffset] = useState(0)
-  const [rowStatus, setRowStatus] = useState<ImportRowStatus | ''>('')
+  const [rowOffset, setRowOffset] = useState(restoredState?.rowOffset ?? 0)
+  const [rowStatus, setRowStatus] = useState<ImportRowStatus | ''>(restoredState?.rowStatus ?? '')
   const [previewSheetIndex, setPreviewSheetIndex] = useState<number | null>(() => {
+    if (restoredState?.previewSheetIndex !== undefined) return restoredState.previewSheetIndex
     const firstIncludedSheet = restoredState?.uploadResult.sheets.find((sheet) => restoredState.sheetStates[sheet.index]?.included)
     return firstIncludedSheet?.index ?? null
   })
@@ -767,6 +766,11 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
     () => sheets.filter((sheet) => sheetStates[sheet.index]?.included).length,
     [sheetStates, sheets],
   )
+
+  useEffect(() => {
+    if (!jobId || !actorId || !role || !uploadResult || (step !== 2 && step !== 3)) return
+    writeStoredWizardState({ jobId, uploadResult, sheetStates, preview, step, rowOffset, rowStatus, previewSheetIndex }, actorId, role)
+  }, [actorId, jobId, preview, previewSheetIndex, role, rowOffset, rowStatus, sheetStates, step, uploadResult])
 
   const updateSheetState = useCallback((sheetIndex: number, patch: Partial<SheetState>) => {
     setSheetStates((current) => ({
@@ -899,7 +903,7 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
       setJobId(result.job.id)
       setSearchParams({ job: result.job.id })
       setPreview(null)
-      writeStoredWizardState({ jobId: result.job.id, uploadResult: result, sheetStates: nextStates, preview: null })
+      writeStoredWizardState({ jobId: result.job.id, uploadResult: result, sheetStates: nextStates, preview: null, step: 2, rowOffset: 0, rowStatus: '', previewSheetIndex: null }, actorId, role)
       setRowOffset(0)
       setRowStatus('')
       setStep(2)
@@ -925,7 +929,7 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
       const result = await previewMutation.mutateAsync(request)
       setPreview(result)
       if (jobId && uploadResult) {
-        writeStoredWizardState({ jobId, uploadResult, sheetStates, preview: result })
+        writeStoredWizardState({ jobId, uploadResult, sheetStates, preview: result, step: 3, rowOffset, rowStatus, previewSheetIndex }, actorId, role)
       }
       setSkipInvalid(false)
       setPreviewSheetIndex(request.sheets[0]?.sheetIndex ?? null)
@@ -987,7 +991,7 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
       const job = await commitMutation.mutateAsync({ revision: preview.job.revision, skipInvalid })
       setJobId(job.id)
       setStep(4)
-      clearStoredWizardState()
+      clearStoredWizardState(jobId, actorId, role)
     } catch (caught) {
       showActionError(getErrorMessage(caught, { context: 'create', fallback: 'Unable to start the import.' }))
     }
@@ -996,7 +1000,7 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
   const handleRetry = async () => {
     try {
       await retryMutation.mutateAsync()
-      clearStoredWizardState()
+      clearStoredWizardState(jobId, actorId, role)
     } catch (caught) {
       showActionError(getErrorMessage(caught, { context: 'update', fallback: 'Unable to retry the import.' }))
     }
@@ -1017,7 +1021,7 @@ export function WorkbookImportWizard({ onDone }: { onDone?: () => void }) {
     setImageUpload(null)
     setPrepareState({ status: 'idle' })
     setSearchParams({})
-    clearStoredWizardState()
+    clearStoredWizardState(jobId, actorId, role)
   }
 
   const job = jobQuery.data

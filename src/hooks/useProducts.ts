@@ -74,10 +74,11 @@ export function useProductMovements(id: string) {
   })
 }
 
-export function useWooCommerceSyncStatus() {
+export function useWooCommerceSyncStatus(enabled = true) {
   return useQuery({
     queryKey: productsQueryKeys.syncStatus,
     queryFn: getWooCommerceSyncStatus,
+    enabled,
     staleTime: PRODUCTS_DETAIL_STALE_TIME,
   })
 }

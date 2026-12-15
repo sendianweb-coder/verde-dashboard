@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { DeliveryNoteDocument } from '@/components/shared/DeliveryNoteDocument'
+import { DeliveryFinancialStatementDocument } from '@/components/shared/DeliveryFinancialStatementDocument'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { InvoiceDocument } from '@/components/shared/InvoiceDocument'
 import { PageSkeleton } from '@/components/shared/PageSkeleton'
@@ -30,7 +31,11 @@ import {
   useRejectRequest,
   useRequest,
 } from '@/hooks/useRequests'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { getErrorMessage } from '@/lib/errors'
+import { paginateDeliveryFinancialStatement } from '@/lib/deliveryFinancialStatementPagination'
+import { canEditRequestItems } from '@/lib/requestEdit'
+import { createRequestItemsBaseline, hasRequestItemsBaselineConflict, validateRequestItemDecisionDraft, type RequestItemDecisionDraft, type RequestItemDecisionValue } from '@/lib/requestEditDraft'
 import { ProductUnitPrice } from '@/components/shared/ProductUnitPrice'
 import { subtractQuantities } from '@/lib/quantity'
 import { cn } from '@/lib/utils'
@@ -44,6 +49,7 @@ interface RequestDetailPageProps {
 }
 
 const NO_REASON_VALUE = 'NO_REASON'
+const EMPTY_REQUEST_ITEM_DECISION_DRAFT: RequestItemDecisionDraft = { baseline: null, values: {} }
 
 const detailDateFormatter = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -187,23 +193,15 @@ function StockMetric({ label, value, highlight }: { label: string; value: React.
 export function RequestDetailPage({ backToPath, showDeliveryNote = false, showInvoice = false }: RequestDetailPageProps) {
   const navigate = useNavigate()
   const { id = '' } = useParams()
-  const [comment, setComment] = useState('')
+  const [comment, setComment, clearComment] = usePageSessionState(`request-comment:${id}`, '')
   const [itemApprovalMode, setItemApprovalMode] = useState(false)
   const [itemAdjustMode, setItemAdjustMode] = useState(false)
-  // Track per-item approval edits: keyed by item.id
-  const [itemApprovals, setItemApprovals] = useState<Record<string, {
-    approvedQuantity: number
-    status: 'APPROVED' | 'REJECTED'
-    reason: string
-    comment: string
-  }>>({})
-  // Track per-item adjust edits
-  const [itemAdjusts, setItemAdjusts] = useState<Record<string, {
-    approvedQuantity: number
-    status: 'APPROVED' | 'REJECTED'
-    reason: string
-    comment: string
-  }>>({})
+  const [approvalDraft, setApprovalDraft, clearItemApprovals] = usePageSessionState<RequestItemDecisionDraft>(`request-approvals:${id}`, EMPTY_REQUEST_ITEM_DECISION_DRAFT, true, validateRequestItemDecisionDraft)
+  const [adjustmentDraft, setAdjustmentDraft, clearItemAdjusts] = usePageSessionState<RequestItemDecisionDraft>(`request-adjustments:${id}`, EMPTY_REQUEST_ITEM_DECISION_DRAFT, true, validateRequestItemDecisionDraft)
+  const itemApprovals = approvalDraft.values
+  const itemAdjusts = adjustmentDraft.values
+  const setItemApprovals = (update: (current: Record<string, RequestItemDecisionValue>) => Record<string, RequestItemDecisionValue>) => setApprovalDraft((current) => ({ ...current, values: update(current.values) }))
+  const setItemAdjusts = (update: (current: Record<string, RequestItemDecisionValue>) => Record<string, RequestItemDecisionValue>) => setAdjustmentDraft((current) => ({ ...current, values: update(current.values) }))
 
   const requestQuery = useRequest(id)
 
@@ -237,12 +235,16 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
     request.items.some((item) => (item.fulfilledQuantity ?? 0) > item.returnedQuantity)
   const submittedAt = formatRequestDateTime(request.createdAt)
   const statusLabel = request.status.replace(/_/g, ' ')
+  const approvalConflict = hasRequestItemsBaselineConflict(approvalDraft.baseline, request)
+  const adjustmentConflict = hasRequestItemsBaselineConflict(adjustmentDraft.baseline, request)
   const projectDetails = [request.project.client, request.project.location, request.project.projectType].filter(Boolean).join(' / ')
   const itemCount = request.summary?.itemCount ?? request.items.length
 
-  const handlePrint = (printClass: 'printing-request' | 'printing-delivery-note' | 'printing-invoice', printTitle?: string) => {
+  const handlePrint = (printClass: 'printing-request' | 'printing-delivery-note' | 'printing-invoice' | 'printing-financial-statement', printTitle?: string) => {
     const previousTitle = document.title
+    let cleanupStatement: (() => void) | undefined
     const cleanupPrintClass = () => {
+      cleanupStatement?.()
       document.body.classList.remove(printClass)
       if (printTitle) {
         document.title = previousTitle
@@ -253,8 +255,15 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
       document.title = printTitle
     }
     document.body.classList.add(printClass)
-    window.addEventListener('afterprint', cleanupPrintClass, { once: true })
-    window.print()
+    try {
+      if (printClass === 'printing-financial-statement') cleanupStatement = paginateDeliveryFinancialStatement()
+      window.addEventListener('afterprint', cleanupPrintClass, { once: true })
+      window.print()
+    } catch (error) {
+      window.removeEventListener('afterprint', cleanupPrintClass)
+      cleanupPrintClass()
+      toast.error(getErrorMessage(error, { context: 'update' }))
+    }
   }
 
   const onApprove = async () => {
@@ -263,6 +272,7 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
         id: request.id,
         payload: { comment },
       })
+      clearComment()
       toast.success('Request approved')
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'approve' }))
@@ -275,6 +285,7 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
         id: request.id,
         payload: { comment },
       })
+      clearComment()
       toast.success('Request rejected')
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'reject' }))
@@ -287,6 +298,7 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
         id: request.id,
         payload: { comment },
       })
+      clearComment()
       toast.success('Pickup confirmed')
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'update' }))
@@ -299,7 +311,7 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
         id: request.id,
         payload: { comment },
       })
-      toast.success('Request completed')
+      clearComment()
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'update' }))
     }
@@ -308,7 +320,7 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
   // --- Item-level approval handlers ---
 
   const enterItemApprovalMode = () => {
-    const initial: Record<string, { approvedQuantity: number; status: 'APPROVED' | 'REJECTED'; reason: string; comment: string }> = {}
+    const initial: Record<string, RequestItemDecisionValue> = {}
     for (const item of request.items) {
       initial[item.id] = {
         approvedQuantity: item.quantity,
@@ -317,7 +329,7 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
         comment: '',
       }
     }
-    setItemApprovals(initial)
+    if (!approvalDraft.baseline || Object.keys(approvalDraft.values).length === 0) setApprovalDraft({ baseline: createRequestItemsBaseline(request), values: initial })
     setItemApprovalMode(true)
   }
 
@@ -329,6 +341,16 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
   }
 
   const submitItemApprovals = async () => {
+    try {
+      const refreshed = await requestQuery.refetch()
+      if (refreshed.isError || !refreshed.data || refreshed.data.status !== 'PENDING' || hasRequestItemsBaselineConflict(approvalDraft.baseline, refreshed.data)) {
+        toast.error('This request changed since item approval began. Your decisions are retained; review the latest request before submitting.')
+        return
+      }
+    } catch (error) {
+      toast.error(getErrorMessage(error, { context: 'load' }))
+      return
+    }
     const items: Array<{ itemId: string; approvedQuantity: number; status: 'APPROVED' | 'REJECTED'; reason?: string; comment?: string }> = request.items.map((item) => {
       const edit = itemApprovals[item.id]
       const nextQuantity = edit?.approvedQuantity ?? 0
@@ -349,8 +371,9 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
         payload: { comment, items } as ApproveRequestPayload,
       })
       toast.success('Item approvals submitted')
+      clearItemApprovals()
       setItemApprovalMode(false)
-      setComment('')
+      clearComment()
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'approve' }))
     }
@@ -358,13 +381,13 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
 
   const cancelItemApprovalMode = () => {
     setItemApprovalMode(false)
-    setItemApprovals({})
+    clearItemApprovals()
   }
 
   // --- Item-level adjust handlers ---
 
   const enterItemAdjustMode = () => {
-    const initial: Record<string, { approvedQuantity: number; status: 'APPROVED' | 'REJECTED'; reason: string; comment: string }> = {}
+    const initial: Record<string, RequestItemDecisionValue> = {}
     for (const item of request.items) {
       initial[item.id] = {
         approvedQuantity: item.approvedQuantity ?? item.quantity,
@@ -373,7 +396,7 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
         comment: item.issueComment ?? '',
       }
     }
-    setItemAdjusts(initial)
+    if (!adjustmentDraft.baseline || Object.keys(adjustmentDraft.values).length === 0) setAdjustmentDraft({ baseline: createRequestItemsBaseline(request), values: initial })
     setItemAdjustMode(true)
   }
 
@@ -417,13 +440,19 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
     }
 
     try {
+      const refreshed = await requestQuery.refetch()
+      if (refreshed.isError || !refreshed.data || refreshed.data.status !== 'APPROVED' || hasRequestItemsBaselineConflict(adjustmentDraft.baseline, refreshed.data)) {
+        toast.error('This request changed since item adjustment began. Your decisions are retained; review the latest request before submitting.')
+        return
+      }
       await adjustRequestItemsMutation.mutateAsync({
         id: request.id,
         payload: { comment, items: changedItems } as AdjustItemsPayload,
       })
       toast.success('Items adjusted')
+      clearItemAdjusts()
       setItemAdjustMode(false)
-      setComment('')
+      clearComment()
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'update' }))
     }
@@ -431,7 +460,7 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
 
   const cancelItemAdjustMode = () => {
     setItemAdjustMode(false)
-    setItemAdjusts({})
+    clearItemAdjusts()
   }
 
   return (
@@ -453,6 +482,12 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
               <Printer className="size-4" />
               Print Details
             </Button>
+            {request.status === 'APPROVED' || request.status === 'PICKED_UP' || request.status === 'COMPLETED' ? (
+              <Button type="button" variant="secondary" size="sm" onClick={() => handlePrint('printing-financial-statement')}>
+                <Printer className="size-4" />
+                Financial Statement
+              </Button>
+            ) : null}
             {showDeliveryNote && (request.status === 'PICKED_UP' || request.status === 'COMPLETED') ? (
               <Button
                 type="button"
@@ -502,6 +537,10 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
       </div>
 
       <RequestPrintDocument request={request} />
+      <DeliveryFinancialStatementDocument request={request} />
+
+      {approvalConflict ? <p role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning bg-pending-bg px-3 py-2 text-sm text-pending-text">The request changed since these item approvals were drafted. The retained decisions cannot be submitted over the newer request.<Button type="button" variant="secondary" size="sm" onClick={clearItemApprovals}>Discard approval draft</Button></p> : null}
+      {adjustmentConflict ? <p role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning bg-pending-bg px-3 py-2 text-sm text-pending-text">The request changed since these item adjustments were drafted. The retained decisions cannot be submitted over the newer request.<Button type="button" variant="secondary" size="sm" onClick={clearItemAdjusts}>Discard adjustment draft</Button></p> : null}
 
       {showDeliveryNote ? <DeliveryNoteDocument request={request} pickupEvent={pickupEvent} pickedItems={pickedItems} /> : null}
       {showInvoice ? <InvoiceDocument request={request} /> : null}
@@ -544,68 +583,33 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
             <CardSectionHeader
               title={`Requested Items (${itemCount})`}
               action={
-                request.status === 'PENDING' && !itemApprovalMode ? (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void onApprove()
-                      }}
-                      disabled={approveRequestMutation.isPending}
-                      className="text-xs font-medium text-brand-700 hover:underline disabled:opacity-50"
-                    >
-                      Approve All
-                    </button>
-                    <span className="h-3 w-px bg-border" />
-                    <button
-                      type="button"
-                      onClick={enterItemApprovalMode}
-                      className="text-xs font-medium text-brand-700 hover:underline"
-                    >
-                      Approve by Item
-                    </button>
-                    <span className="h-3 w-px bg-border" />
-                    <RequestItemsEditor
-                      request={request}
-                      mode="staff"
-                      trigger={
-                        <button type="button" className="text-xs font-medium text-brand-700 hover:underline">
-                          Edit Products
-                        </button>
-                      }
-                    />
-                  </div>
-                ) : request.status === 'APPROVED' && !itemAdjustMode ? (
-                  <div className="flex items-center gap-2">
-                    <RequestItemsEditor
-                      request={request}
-                      mode="staff"
-                      trigger={
-                        <button type="button" className="text-xs font-medium text-brand-700 hover:underline">
-                          Edit Products
-                        </button>
-                      }
-                    />
-                    <span className="h-3 w-px bg-border" />
-                    <button
-                      type="button"
-                      onClick={enterItemAdjustMode}
-                      className="text-xs font-medium text-brand-700 hover:underline"
-                    >
+                <>
+                  {request.status === 'PENDING' && !itemApprovalMode ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => { void onApprove() }}
+                        disabled={approveRequestMutation.isPending}
+                        className="text-xs font-medium text-brand-700 hover:underline disabled:opacity-50"
+                      >
+                        Approve All
+                      </button>
+                      <span className="h-3 w-px bg-border" />
+                      <button type="button" onClick={enterItemApprovalMode} className="text-xs font-medium text-brand-700 hover:underline">
+                        Approve by Item
+                      </button>
+                    </div>
+                  ) : request.status === 'APPROVED' && !itemAdjustMode ? (
+                    <button type="button" onClick={enterItemAdjustMode} className="text-xs font-medium text-brand-700 hover:underline">
                       Edit Approved Items
                     </button>
-                  </div>
-                ) : request.status === 'REJECTED' || request.status === 'CANCELED' ? (
+                  ) : null}
                   <RequestItemsEditor
                     request={request}
                     mode="staff"
-                    trigger={
-                      <button type="button" className="text-xs font-medium text-brand-700 hover:underline">
-                        Edit Products
-                      </button>
-                    }
+                    trigger={canEditRequestItems(request.status) && !itemApprovalMode && !itemAdjustMode ? <button type="button" className="text-xs font-medium text-brand-700 hover:underline">Edit Products</button> : null}
                   />
-                ) : null
+                </>
               }
             />
 
@@ -899,15 +903,6 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
                       onConfirm={onPickup}
                       trigger={<Button className="w-full bg-brand-600 hover:bg-brand-700">Confirm Pickup</Button>}
                     />
-                    <RequestItemsEditor
-                      request={request}
-                      mode="staff"
-                      trigger={
-                        <Button variant="secondary" className="w-full">
-                          Edit Products
-                        </Button>
-                      }
-                    />
                     <Button variant="secondary" className="w-full" onClick={enterItemAdjustMode}>
                       Edit Approved Items
                     </Button>
@@ -941,48 +936,18 @@ export function RequestDetailPage({ backToPath, showDeliveryNote = false, showIn
                     onConfirm={onComplete}
                     trigger={<Button className="w-full bg-brand-600 hover:bg-brand-700">Mark Complete</Button>}
                   />
-                  {canReturnItems ? (
-                    <RequestReturnDialog
-                      request={request}
-                      trigger={
-                        <Button type="button" variant="secondary" className="w-full">
-                          <Undo2 className="size-4" />
-                          Return items
-                        </Button>
-                      }
-                    />
-                  ) : null}
+
                 </>
               ) : null}
 
-              {request.status === 'COMPLETED' ? (
-                canReturnItems ? (
-                  <RequestReturnDialog
-                    request={request}
-                    trigger={
-                      <Button type="button" variant="secondary" className="w-full">
-                        <Undo2 className="size-4" />
-                        Return items
-                      </Button>
-                    }
-                  />
-                ) : <p className="text-sm text-text-secondary">This request is completed and has no further actions.</p>
-              ) : null}
+              {request.status === 'COMPLETED' && !canReturnItems ? <p className="text-sm text-text-secondary">This request is completed and has no further actions.</p> : null}
+              <RequestReturnDialog request={request} trigger={canReturnItems ? <Button type="button" variant="secondary" className="w-full"><Undo2 className="size-4" />Return items</Button> : null} />
 
               {request.status === 'REJECTED' || request.status === 'CANCELED' ? (
                 <>
                   <p className="text-sm text-text-secondary">
-                    This request is {statusLabel.toLowerCase()}. Editing the items reopens it as Pending for store keeper approval.
+                    This request is {statusLabel.toLowerCase()}. Use Edit Products beside Requested Items to reopen it as Pending for store keeper approval.
                   </p>
-                  <RequestItemsEditor
-                    request={request}
-                    mode="staff"
-                    trigger={
-                      <Button variant="secondary" className="w-full">
-                        Edit Products
-                      </Button>
-                    }
-                  />
                 </>
               ) : null}
             </div>

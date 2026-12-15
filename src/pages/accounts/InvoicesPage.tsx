@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useCreateInvoice, useInvoices } from '@/hooks/useAccounts'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { useRuntimeSettings } from '@/hooks/useSettings'
 import { useProject } from '@/hooks/useProjects'
 import { formatDecimal, isValidAmount } from '@/lib/accountsDecimal'
@@ -32,6 +33,19 @@ interface DraftItem {
 }
 
 const emptyItem = (taxRate = ''): DraftItem => ({ description: '', quantity: '1', unitPrice: '', taxRate })
+type InvoiceBrowseState = { status: '' | InvoiceStatus; offset: number; projectId: string }
+type InvoiceDraftState = { started: boolean; form: { customerId: string; projectId: string; notes: string; currency: string; discount: string }; items: DraftItem[] }
+const validateInvoiceBrowse = (value: unknown): InvoiceBrowseState | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as InvoiceBrowseState
+  return typeof candidate.status === 'string' && Number.isSafeInteger(candidate.offset) && candidate.offset >= 0 && typeof candidate.projectId === 'string' ? candidate : null
+}
+const validateInvoiceDraft = (value: unknown): InvoiceDraftState | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as InvoiceDraftState
+  const form = candidate.form
+  return typeof candidate.started === 'boolean' && Boolean(form) && ['customerId', 'projectId', 'notes', 'currency', 'discount'].every((key) => typeof form[key as keyof typeof form] === 'string') && Array.isArray(candidate.items) && candidate.items.every((item) => item && ['description', 'quantity', 'unitPrice', 'taxRate'].every((key) => typeof item[key as keyof DraftItem] === 'string')) ? candidate : null
+}
 
 export function AccountsInvoicesPage() {
   const { canManage } = useAccountsAccess()
@@ -39,9 +53,12 @@ export function AccountsInvoicesPage() {
   const invoiceDefaults = runtime.data?.accounting
   const [searchParams, setSearchParams] = useSearchParams()
   const linkedProject = searchParams.get('projectId') ?? ''
-  const [status, setStatus] = useState<'' | InvoiceStatus>('')
-  const [offset, setOffset] = useState(0)
-  const [createOpen, setCreateOpen] = useState(Boolean(searchParams.get('projectId')))
+  const [browse, setBrowse] = usePageSessionState<InvoiceBrowseState>('accounts-invoices-browse', { status: '', offset: 0, projectId: linkedProject }, true, validateInvoiceBrowse)
+  const status = browse.status
+  const offset = browse.projectId === linkedProject ? browse.offset : 0
+  const defaultDraft: InvoiceDraftState = { started: false, form: { customerId: '', projectId: linkedProject, notes: '', currency: invoiceDefaults?.defaultCurrency ?? '', discount: '' }, items: [emptyItem(invoiceDefaults?.defaultTaxRate)] }
+  const [draft, setDraft, clearDraft, draftRestored] = usePageSessionState<InvoiceDraftState>('invoice-create-draft', defaultDraft, true, validateInvoiceDraft)
+  const [createOpen, setCreateOpen] = useState(Boolean(linkedProject) || (draftRestored && draft.started))
 
   // Hub links land here with ?projectId=; the list is then server-filtered on that project.
   const invoices = useInvoices({
@@ -62,23 +79,21 @@ export function AccountsInvoicesPage() {
     if (linkedProject) {
       searchParams.delete('projectId')
       setSearchParams(searchParams, { replace: true })
-      setOffset(0)
+      setBrowse((current) => ({ ...current, projectId: '', offset: 0 }))
     }
   }
 
-  const [form, setForm] = useState(() => ({ customerId: '', projectId: linkedProject, notes: '', currency: invoiceDefaults?.defaultCurrency ?? '', discount: '' }))
-  const [items, setItems] = useState<DraftItem[]>(() => [emptyItem(invoiceDefaults?.defaultTaxRate)])
+  const form = linkedProject ? { ...draft.form, projectId: linkedProject } : draft.form
+  const items = draft.items
+  const updateForm = (patch: Partial<InvoiceDraftState['form']>) => setDraft((current) => ({ ...current, started: true, form: { ...current.form, ...patch } }))
+  const updateItems = (nextItems: DraftItem[]) => setDraft((current) => ({ ...current, started: true, items: nextItems }))
 
   const itemsValid = items.every(
     (item) => item.description.trim() && isValidAmount(item.quantity, false) && isValidAmount(item.unitPrice) && (!item.taxRate || isValidAmount(item.taxRate)),
   )
   const canSubmit = canManage && form.customerId.trim().length > 0 && items.length > 0 && itemsValid
 
-  const resetForm = () => {
-    // A project id on the URL prefills new drafts until it is cleared.
-    setForm({ customerId: '', projectId: linkedProject, notes: '', currency: invoiceDefaults?.defaultCurrency ?? '', discount: '' })
-    setItems([emptyItem(invoiceDefaults?.defaultTaxRate)])
-  }
+  const resetForm = () => clearDraft()
 
   const submit = async () => {
     try {
@@ -117,7 +132,7 @@ export function AccountsInvoicesPage() {
               type="button"
               onClick={() => {
                 if (linkedProject && !form.projectId) {
-                  setForm((previous) => ({ ...previous, projectId: linkedProject }))
+                  updateForm({ projectId: linkedProject })
                 }
                 resetForm()
                 setCreateOpen(true)
@@ -150,7 +165,7 @@ export function AccountsInvoicesPage() {
           <select
             className="h-9 rounded-lg border border-border bg-background px-3 text-sm"
             value={status}
-            onChange={(event) => { setStatus(event.target.value as '' | InvoiceStatus); setOffset(0) }}
+            onChange={(event) => setBrowse((current) => ({ ...current, status: event.target.value as '' | InvoiceStatus, offset: 0, projectId: linkedProject }))}
           >
             <option value="">All statuses</option>
             <option value="DRAFT">Draft</option>
@@ -213,8 +228,8 @@ export function AccountsInvoicesPage() {
           <div className="mt-3 flex items-center justify-between text-sm text-text-secondary">
             <span>{total} invoices</span>
             <div className="flex gap-2">
-              <Button type="button" variant="secondary" size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Previous</Button>
-              <Button type="button" variant="secondary" size="sm" disabled={!hasNext} onClick={() => setOffset(offset + PAGE_SIZE)}>Next</Button>
+              <Button type="button" variant="secondary" size="sm" disabled={offset === 0} onClick={() => setBrowse((current) => ({ ...current, projectId: linkedProject, offset: Math.max(0, offset - PAGE_SIZE) }))}>Previous</Button>
+              <Button type="button" variant="secondary" size="sm" disabled={!hasNext} onClick={() => setBrowse((current) => ({ ...current, projectId: linkedProject, offset: offset + PAGE_SIZE }))}>Next</Button>
             </div>
           </div>
         </>
@@ -231,7 +246,7 @@ export function AccountsInvoicesPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-1 text-sm">
               <span className="font-medium text-text-primary">Customer ID</span>
-              <Input value={form.customerId} onChange={(event) => setForm({ ...form, customerId: event.target.value })} placeholder="CUS-001" />
+              <Input value={form.customerId} onChange={(event) => updateForm({ customerId: event.target.value })} placeholder="CUS-001" />
             </label>
             <div className="grid gap-1 text-sm">
               <span className="font-medium text-text-primary">Project link (optional)</span>
@@ -246,26 +261,26 @@ export function AccountsInvoicesPage() {
                     : null
                 }
                 onChange={(option) => {
-                  setForm({ ...form, projectId: option?.id ?? '' })
+                  updateForm({ projectId: option?.id ?? '' })
                   if (linkedProject) {
                     searchParams.delete('projectId')
                     setSearchParams(searchParams, { replace: true })
-                    setOffset(0)
+                    setBrowse((current) => ({ ...current, projectId: '', offset: 0 }))
                   }
                 }}
               />
             </div>
             <label className="grid gap-1 text-sm">
               <span className="font-medium text-text-primary">Currency</span>
-              <Input value={form.currency} maxLength={3} onChange={(event) => setForm({ ...form, currency: event.target.value.toUpperCase() })} />
+              <Input value={form.currency} maxLength={3} onChange={(event) => updateForm({ currency: event.target.value.toUpperCase() })} />
             </label>
             <label className="grid gap-1 text-sm">
               <span className="font-medium text-text-primary">Discount (optional)</span>
-              <Input value={form.discount} inputMode="decimal" onChange={(event) => setForm({ ...form, discount: event.target.value })} />
+              <Input value={form.discount} inputMode="decimal" onChange={(event) => updateForm({ discount: event.target.value })} />
             </label>
             <label className="grid gap-1 text-sm sm:col-span-2">
               <span className="font-medium text-text-primary">Notes (optional)</span>
-              <Input value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
+              <Input value={form.notes} onChange={(event) => updateForm({ notes: event.target.value })} />
             </label>
           </div>
 
@@ -279,7 +294,7 @@ export function AccountsInvoicesPage() {
                   onChange={(event) => {
                     const next = [...items]
                     next[index] = { ...next[index], description: event.target.value }
-                    setItems(next)
+                    updateItems(next)
                   }}
                 />
                 <Input
@@ -290,7 +305,7 @@ export function AccountsInvoicesPage() {
                   onChange={(event) => {
                     const next = [...items]
                     next[index] = { ...next[index], quantity: event.target.value }
-                    setItems(next)
+                    updateItems(next)
                   }}
                 />
                 <Input
@@ -301,7 +316,7 @@ export function AccountsInvoicesPage() {
                   onChange={(event) => {
                     const next = [...items]
                     next[index] = { ...next[index], unitPrice: event.target.value }
-                    setItems(next)
+                    updateItems(next)
                   }}
                 />
                 <Input
@@ -312,7 +327,7 @@ export function AccountsInvoicesPage() {
                   onChange={(event) => {
                     const next = [...items]
                     next[index] = { ...next[index], taxRate: event.target.value }
-                    setItems(next)
+                    updateItems(next)
                   }}
                 />
                 <Button
@@ -321,13 +336,13 @@ export function AccountsInvoicesPage() {
                   size="icon"
                   aria-label={`Remove line ${index + 1}`}
                   disabled={items.length <= 1}
-                  onClick={() => setItems(items.filter((_, itemIndex) => itemIndex !== index))}
+                  onClick={() => updateItems(items.filter((_, itemIndex) => itemIndex !== index))}
                 >
                   <Trash2 className="size-4" />
                 </Button>
               </div>
             ))}
-            <Button type="button" variant="secondary" size="sm" onClick={() => setItems([...items, emptyItem(invoiceDefaults?.defaultTaxRate)])}>
+            <Button type="button" variant="secondary" size="sm" onClick={() => updateItems([...items, emptyItem(invoiceDefaults?.defaultTaxRate)])}>
               <Plus className="size-4" /> Add line
             </Button>
           </div>

@@ -1,5 +1,5 @@
 import type { ColumnDef } from '@tanstack/react-table'
-import { Eye, FileSpreadsheet, Filter, MoreHorizontal, Package, Pencil, Power, RefreshCw } from 'lucide-react'
+import { Download, Eye, FileSpreadsheet, MoreHorizontal, Package, Pencil, Power, RefreshCw } from 'lucide-react'
 import { useLayoutEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -10,10 +10,12 @@ import { EditProductDialog } from '@/components/admin/products/EditProductDialog
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { DataTable } from '@/components/shared/DataTable'
 import { StockIndicator } from '@/components/shared/StockIndicator'
+import { ProductCatalogToolbar } from '@/components/shared/products/ProductCatalogToolbar'
+import { getProducts } from '@/api/products.api'
+import { catalogParams, exportCatalogCsv } from '@/lib/productCatalog'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -34,8 +36,6 @@ import {
   saveProductsListScroll,
   serializeProductsListState,
   takeProductsListScroll,
-  type ProductBooleanFilter,
-  type ProductStockFilter,
   type ProductsListState,
 } from '@/lib/productsListState'
 import { hasAdminPowers } from '@/lib/roles'
@@ -43,26 +43,12 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/store/authStore'
 import type { Product } from '@/types/product'
 
-type BooleanFilter = ProductBooleanFilter
-
 function getProductsScrollStorage(): Storage | null {
   try {
     return window.sessionStorage
   } catch {
     return null
   }
-}
-
-const stockFilterLabels: Record<ProductStockFilter, string> = {
-  all: 'Stock Status',
-  instock: 'In stock',
-  outofstock: 'Out of stock',
-}
-
-const booleanFilterLabels: Record<BooleanFilter, string> = {
-  all: 'All',
-  true: 'Yes',
-  false: 'No',
 }
 
 function ProductImage({ product }: { product: Product }) {
@@ -147,29 +133,25 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
   const query = serializeProductsListState(listState)
   const returnTo = query ? `${listPath}?${query}` : listPath
   const role = useAuthStore((state) => state.user?.role)
+  const actorId = useAuthStore((state) => state.user?.id ?? '')
   // Cost data is ADMIN/SUPER_ADMIN only; everyone else still sees the catalogue price.
   const canViewCost = hasAdminPowers(role)
+  const canSyncCatalog = role === 'SUPER_ADMIN'
+  const canViewSyncStatus = canViewCost || role === 'STORE_KEEPER'
+  const [exportProgress, setExportProgress] = useState<string | null>(null)
   const [productPendingDeactivation, setProductPendingDeactivation] = useState<Product | null>(null)
   const [productToEdit, setProductToEdit] = useState<string | null>(null)
   const updateListState = (updates: Partial<ProductsListState>) => {
     setSearchParams((current) => serializeProductsListState({ ...parseProductsListState(current), ...updates }), { replace: true })
   }
   const productParams = useMemo(
-    () => ({
-      categoryId: listState.category === 'all' ? undefined : listState.category,
-      featured: listState.featured === 'all' ? undefined : listState.featured,
-      published: listState.published === 'all' ? undefined : listState.published,
-      stockStatus: listState.stock === 'all' ? undefined : listState.stock,
-      search: listState.search.trim() || undefined,
-      limit: listState.pageSize,
-      offset: listState.pageIndex * listState.pageSize,
-    }),
+    () => ({ ...catalogParams(listState), facets: true, limit: listState.pageSize, offset: listState.pageIndex * listState.pageSize }),
     [listState],
   )
   const productsQuery = usePaginatedProducts(productParams)
   const categoriesQuery = useCategories()
   const deactivateProductMutation = useDeactivateProduct()
-  const syncStatusQuery = useWooCommerceSyncStatus()
+  const syncStatusQuery = useWooCommerceSyncStatus(canViewSyncStatus)
   const syncWooCommerceMutation = useSyncWooCommerceProducts()
   const locationState = location.state && typeof location.state === 'object'
     ? location.state as { restoreProductsScroll?: unknown }
@@ -179,14 +161,14 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
     const restoreScroll = navigationType === 'POP' || locationState?.restoreProductsScroll === true
     const storage = getProductsScrollStorage()
     if (!restoreScroll) {
-      if (navigationType === 'PUSH') clearProductsListScroll(storage, returnTo)
+      if (navigationType === 'PUSH') clearProductsListScroll(storage, returnTo, actorId, role ?? '')
       return
     }
     if (productsQuery.isLoading) return
 
-    const position = takeProductsListScroll(storage, returnTo)
+    const position = takeProductsListScroll(storage, returnTo, actorId, role ?? '')
     if (position !== null) window.scrollTo(0, position)
-  }, [location.key, locationState?.restoreProductsScroll, navigationType, productsQuery.isLoading, returnTo])
+  }, [actorId, location.key, locationState?.restoreProductsScroll, navigationType, productsQuery.isLoading, returnTo, role])
 
   const categories = useMemo(() => {
     return (categoriesQuery.data ?? [])
@@ -197,14 +179,31 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
   const products = productsQuery.data?.data ?? []
   const totalProducts = productsQuery.data?.pagination.total ?? 0
   const pageCount = Math.max(1, Math.ceil(totalProducts / listState.pageSize))
-  const hasActiveFilters = listState.category !== 'all' || listState.stock !== 'all' || listState.featured !== 'all' || listState.published !== 'all'
   const syncStatus = syncStatusQuery.data
-  const isSyncActionDisabled = syncStatusQuery.isLoading || syncWooCommerceMutation.isPending
+  const isSyncActionDisabled = syncStatusQuery.isLoading || syncStatusQuery.isError || syncWooCommerceMutation.isPending
   const syncDescription = syncStatus?.lastErrorMessage
     ? `Last synced: ${formatSyncDate(syncStatus.lastSuccessfulRunAt)}. Last error: ${syncStatus.lastErrorMessage}`
     : `Last synced: ${formatSyncDate(syncStatus?.lastSuccessfulRunAt)}`
 
-  const clearFilters = () => updateListState({ category: 'all', stock: 'all', featured: 'all', published: 'all', pageIndex: 0 })
+  const clearFilters = () => updateListState({ search: '', category: 'all', stock: 'all', featured: 'all', published: 'all', minPrice: undefined, maxPrice: undefined, minAvailable: undefined, reservedOnly: false, pageIndex: 0 })
+
+  const handleExport = async () => {
+    setExportProgress('Preparing export…')
+    try {
+      const csv = await exportCatalogCsv(catalogParams(listState), getProducts, canViewCost, (loaded, total) => setExportProgress(`Exporting ${loaded} / ${total}…`))
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'verde-products.csv'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      toast.success('Filtered catalog exported')
+    } catch (error) {
+      toast.error(getErrorMessage(error, { context: 'load' }))
+    } finally {
+      setExportProgress(null)
+    }
+  }
 
   const handleSyncWooCommerce = async () => {
     try {
@@ -229,7 +228,7 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
             <div className="flex items-center gap-2.5">
               <ProductImage product={product} />
               <div className="min-w-0">
-                <p className="truncate font-medium text-text-primary">{product.name}</p>
+                <p className="max-w-72 whitespace-normal break-words font-medium leading-snug text-text-primary">{product.name}</p>
                 <p className="text-xs tabular-nums text-text-muted">SKU {product.sku}</p>
               </div>
             </div>
@@ -288,7 +287,7 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
               <Link
                 to={`${productPath}/${row.original.id}`}
                 state={{ returnTo, fromProductsList: true }}
-                onClick={() => saveProductsListScroll(getProductsScrollStorage(), returnTo, window.scrollY)}
+                onClick={() => saveProductsListScroll(getProductsScrollStorage(), returnTo, window.scrollY, actorId, role ?? '')}
               >
                 <Eye className="size-4" />
                 View
@@ -321,23 +320,24 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
         ),
       },
     ],
-    [canViewCost, productPath, returnTo],
+    [actorId, canViewCost, productPath, returnTo, role],
   )
 
   return (
-    <section className="space-y-6">
+    <section className="min-w-0 space-y-4">
       <PageHeader
         title={isAdmin ? 'Product Management' : 'Inventory'}
         subtitle={isAdmin ? 'Monitor and maintain product inventory' : 'Monitor product inventory and stock health'} 
         action={
           <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" disabled={exportProgress !== null || productsQuery.isLoading || productsQuery.isError} onClick={handleExport}><Download className="size-4" />{exportProgress ?? 'Export CSV'}</Button>
             <Button asChild variant="outline">
               <Link to={inventoryGridPath}>
                 <FileSpreadsheet className="size-4" />
                 Inventory Excel
               </Link>
             </Button>
-            {canViewCost ? <Button
+            {canSyncCatalog ? <Button
               type="button"
               variant="secondary"
               disabled={isSyncActionDisabled}
@@ -356,10 +356,11 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
       <DataTable
         data={products}
         columns={columns}
-        title="Products"
-        description={`Browse inventory, stock health, categories, and pricing. ${syncDescription}.`}
         resultsLabel="products"
-        searchPlaceholder="Search products..."
+        enableSearch={false}
+        manualSorting
+        toolbar={<ProductCatalogToolbar state={listState} categories={categories} facets={productsQuery.data?.facets} total={productsQuery.data?.pagination.total} busy={productsQuery.isFetching} syncDescription={canViewSyncStatus ? (syncStatusQuery.isError ? 'Sync status unavailable' : syncStatusQuery.isLoading ? 'Loading sync status…' : syncDescription) : undefined} categoriesError={categoriesQuery.isError} retryCategories={() => { void categoriesQuery.refetch() }} update={updateListState} clear={clearFilters} />}
+        persistBrowsing={false}
         searchValue={listState.search}
         onSearchChange={(value) => updateListState({ search: value, pageIndex: 0 })}
         manualPagination
@@ -370,89 +371,24 @@ export function ProductsManagementPage({ routePrefix }: ProductsManagementPagePr
         onPageChange={(pageIndex) => updateListState({ pageIndex })}
         onPageSizeChange={(pageSize) => updateListState({ pageSize, pageIndex: 0 })}
         sorting={listState.sorting}
-        onSortingChange={(updater) => updateListState({ sorting: typeof updater === 'function' ? updater(listState.sorting) : updater })}
+        onSortingChange={(updater) => updateListState({ sorting: typeof updater === 'function' ? updater(listState.sorting) : updater, pageIndex: 0 })}
         getRowId={(product) => product.id}
         onRowClick={(product) => {
-          saveProductsListScroll(getProductsScrollStorage(), returnTo, window.scrollY)
+          saveProductsListScroll(getProductsScrollStorage(), returnTo, window.scrollY, actorId, role ?? '')
           navigate(`${productPath}/${product.id}`, { state: { returnTo, fromProductsList: true } })
         }}
-        filters={
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="secondary" size="sm" className="relative h-9">
-                <Filter className="size-4" />
-                Filter
-                {hasActiveFilters ? <span className="absolute -right-1 -top-1 size-2 rounded-full bg-brand-600" /> : null}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuLabel>Category</DropdownMenuLabel>
-              <DropdownMenuCheckboxItem
-                checked={listState.category === 'all'}
-                onCheckedChange={() => updateListState({ category: 'all', pageIndex: 0 })}
-              >
-                All categories
-              </DropdownMenuCheckboxItem>
-              {categories.map((category) => (
-                <DropdownMenuCheckboxItem
-                  key={category.id}
-                  checked={listState.category === category.id}
-                  onCheckedChange={() => updateListState({ category: category.id, pageIndex: 0 })}
-                >
-                  {category.name}
-                </DropdownMenuCheckboxItem>
-              ))}
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel>Stock</DropdownMenuLabel>
-              {(Object.keys(stockFilterLabels) as ProductStockFilter[]).map((filter) => (
-                <DropdownMenuCheckboxItem
-                  key={filter}
-                  checked={listState.stock === filter}
-                  onCheckedChange={() => updateListState({ stock: filter, pageIndex: 0 })}
-                >
-                  {stockFilterLabels[filter]}
-                </DropdownMenuCheckboxItem>
-              ))}
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel>Featured</DropdownMenuLabel>
-              {(Object.keys(booleanFilterLabels) as BooleanFilter[]).map((filter) => (
-                <DropdownMenuCheckboxItem
-                  key={filter}
-                  checked={listState.featured === filter}
-                  onCheckedChange={() => updateListState({ featured: filter, pageIndex: 0 })}
-                >
-                  {booleanFilterLabels[filter]}
-                </DropdownMenuCheckboxItem>
-              ))}
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel>Published</DropdownMenuLabel>
-              {(Object.keys(booleanFilterLabels) as BooleanFilter[]).map((filter) => (
-                <DropdownMenuCheckboxItem
-                  key={filter}
-                  checked={listState.published === filter}
-                  onCheckedChange={() => updateListState({ published: filter, pageIndex: 0 })}
-                >
-                  {booleanFilterLabels[filter]}
-                </DropdownMenuCheckboxItem>
-              ))}
-              {hasActiveFilters ? (
-                <>
-                  <DropdownMenuSeparator />
-                  <Button type="button" variant="ghost" size="sm" className="w-full justify-start" onClick={clearFilters}>
-                    Clear filters
-                  </Button>
-                </>
-              ) : null}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        }
         isLoading={productsQuery.isLoading}
         hasError={productsQuery.isError}
         errorTitle="Unable to load products"
         errorDescription={getErrorMessage(productsQuery.error, { context: 'load' })}
         emptyTitle="No products found"
-        emptyDescription="Create products to manage them from this page."
+        emptyDescription="Try another product name or SKU, or clear your filters."
       />
+
+      {canViewSyncStatus && syncStatusQuery.isError ? <Button variant="outline" onClick={() => { void syncStatusQuery.refetch() }}>Retry sync status</Button> : null}
+      {productsQuery.isError ? <Button variant="outline" onClick={() => { void productsQuery.refetch() }}>Retry products</Button> : null}
+      {!productsQuery.isLoading && !productsQuery.isError && products.length === 0 ? <Button variant="outline" onClick={clearFilters}>Clear all filters</Button> : null}
+      {exportProgress ? <p role="status" aria-live="polite" className="text-sm text-text-secondary">{exportProgress}</p> : null}
 
       {productToEdit ? (
         <EditProductDialog open canEditPricing={canViewCost} productId={productToEdit} onOpenChange={(open) => { if (!open) setProductToEdit(null) }} />

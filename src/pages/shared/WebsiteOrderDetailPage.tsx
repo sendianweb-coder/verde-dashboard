@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { ArrowLeft, ChevronDown, ChevronRight, Copy, LockKeyhole, RefreshCw, UserRound } from 'lucide-react'
 import { toast } from 'sonner'
 import { Link, useParams } from 'react-router-dom'
@@ -12,13 +12,14 @@ import { WebsiteOrderItemImage } from '@/components/shared/orders/WebsiteOrderIt
 import { Button } from '@/components/ui/button'
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useWebsiteOrder } from '@/hooks/useWebsiteOrders'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { sumDecimals } from '@/lib/accountsDecimal'
 import { getErrorMessage } from '@/lib/errors'
-import { getWebsiteOrderLineDiscount } from '@/lib/websiteOrderDetail'
+import { filterWebsiteOrderExpandedItemKeys, getWebsiteOrderLineDiscount, getWebsiteOrderLineKey, validateWebsiteOrderExpandedItemKeys } from '@/lib/websiteOrderDetail'
 import { hasAdminPowers } from '@/lib/roles'
 import { formatWebsiteDate, formatWebsiteMoney, websitePaymentLabel } from '@/lib/websiteOrders'
 import { useAuthStore } from '@/store/authStore'
-import type { WebsiteOrderAddress, WebsiteOrderItem } from '@/types/websiteOrder'
+import type { WebsiteOrderAddress } from '@/types/websiteOrder'
 
 function DetailSection({ title, children }: { title: string; children: ReactNode }) {
   return <section className="min-w-0 rounded-xl border border-border bg-surface-raised p-5"><h2 className="mb-4 text-base font-semibold text-text-primary">{title}</h2>{children}</section>
@@ -63,10 +64,6 @@ function CustomerContact({ label, value }: { label: string; value: string | null
   return <div className="flex min-w-0 items-start justify-between gap-2"><div className="min-w-0"><p className="text-xs text-text-secondary">{label}</p><p className="break-all text-sm text-text-primary">{value || 'Not provided'}</p></div><CopyButton value={value} label={label.toLowerCase()} /></div>
 }
 
-function getLineItemKey(item: WebsiteOrderItem, index: number): string {
-  return item.id === null ? `index-${index}` : `id-${item.id}`
-}
-
 export function WebsiteOrderDetailPage() {
   const { id } = useParams()
   const orderId = Number(id)
@@ -76,7 +73,8 @@ export function WebsiteOrderDetailPage() {
   const query = useWebsiteOrder(orderId)
   const order = query.data
   const validId = Number.isSafeInteger(orderId) && orderId > 0
-  const [expandedItems, setExpandedItems] = useState<Set<string>>(() => new Set())
+  const [expandedItemKeys, setExpandedItemKeys] = usePageSessionState<string[]>(`website-order-expanded-items:${orderId}`, [], true, validateWebsiteOrderExpandedItemKeys)
+  const expandedItems = new Set(filterWebsiteOrderExpandedItemKeys(expandedItemKeys, order?.lineItems ?? []))
   const back = <Button asChild variant="ghost" size="sm"><Link to={basePath}><ArrowLeft className="size-4" aria-hidden="true" />Back to orders</Link></Button>
 
   if (query.isLoading) return <section className="space-y-5">{back}<div role="status" className="space-y-3"><LoadingSpinner /><p className="text-center text-sm text-text-secondary">Loading order details…</p></div></section>
@@ -88,20 +86,15 @@ export function WebsiteOrderDetailPage() {
   const itemsSubtotal = lineItems.length > 0 && lineItems.every((item) => item.subtotal !== null)
     ? sumDecimals(lineItems.map((item) => item.subtotal))
     : null
-  const allItemsExpanded = lineItems.length > 0 && lineItems.every((item, index) => expandedItems.has(getLineItemKey(item, index)))
+  const allItemsExpanded = lineItems.length > 0 && lineItems.every((item, index) => expandedItems.has(getWebsiteOrderLineKey(item, index)))
   const shippingAddressLines = getAddressLines(order.shipping)
   const shippingAddressCopy = shippingAddressLines.length
     ? [...shippingAddressLines, order.shipping.phone].filter((line): line is string => Boolean(line)).join('\n')
     : null
   const syncStatusLabel = order.sync.status === 'synced' ? 'Synced' : order.sync.status.replace(/[-_]/g, ' ')
 
-  const toggleAllItems = () => setExpandedItems(allItemsExpanded ? new Set() : new Set(lineItems.map(getLineItemKey)))
-  const toggleItem = (key: string) => setExpandedItems((current) => {
-    const next = new Set(current)
-    if (next.has(key)) next.delete(key)
-    else next.add(key)
-    return next
-  })
+  const toggleAllItems = () => setExpandedItemKeys(allItemsExpanded ? [] : lineItems.map(getWebsiteOrderLineKey))
+  const toggleItem = (key: string) => setExpandedItemKeys((current) => current.includes(key) ? current.filter((itemKey) => itemKey !== key) : [...current, key])
 
   return (
     <section className="space-y-5">
@@ -146,7 +139,7 @@ export function WebsiteOrderDetailPage() {
                   </TableRow></TableHeader>
                   <TableBody>
                     {lineItems.length ? lineItems.map((item, index) => {
-                      const key = getLineItemKey(item, index)
+                      const key = getWebsiteOrderLineKey(item, index)
                       const detailsId = `website-order-${order.id}-line-${index}-details`
                       const expanded = expandedItems.has(key)
                       const itemName = item.name || 'Name not provided'
@@ -207,14 +200,14 @@ export function WebsiteOrderDetailPage() {
 
             <div className="grid gap-6 border-t border-border p-5 md:grid-cols-2">
               <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-text-primary">Shipping method</h3>
+                <h3 className="text-sm font-semibold text-text-primary">Delivery method</h3>
                 {order.shippingLines.length ? <ul className="mt-2 space-y-2 text-sm text-text-secondary">{order.shippingLines.map((line, index) => <li key={index} className="flex flex-wrap justify-between gap-2"><span>{line.methodTitle || line.methodId || 'Method not provided'}</span><span className="tabular-nums">{money(line.total)}</span></li>)}</ul> : <p className="mt-2 text-sm text-text-secondary">Not provided</p>}
                 <p className="mt-3 text-xs text-text-secondary">Subtotals are before discounts. Line totals exclude tax.</p>
               </div>
               <dl className="space-y-2 text-sm">
                 <div className="flex justify-between gap-4"><dt className="text-text-secondary">Items before discounts</dt><dd className="whitespace-nowrap tabular-nums">{money(itemsSubtotal)}</dd></div>
                 <div className="flex justify-between gap-4"><dt className="text-text-secondary">Discount</dt><dd className="whitespace-nowrap tabular-nums">{money(order.totals.discountTotal)}</dd></div>
-                <div className="flex justify-between gap-4"><dt className="text-text-secondary">Shipping (excl. tax)</dt><dd className="whitespace-nowrap tabular-nums">{money(order.totals.shippingTotal)}</dd></div>
+                <div className="flex justify-between gap-4"><dt className="text-text-secondary">Delivery (excl. tax)</dt><dd className="whitespace-nowrap tabular-nums">{money(order.totals.shippingTotal)}</dd></div>
                 <div className="flex justify-between gap-4"><dt className="text-text-secondary">Total tax</dt><dd className="whitespace-nowrap tabular-nums">{money(order.totals.totalTax)}</dd></div>
                 <div className="flex justify-between gap-4 border-t border-border pt-3 font-semibold"><dt>Total ({order.currency})</dt><dd className="whitespace-nowrap tabular-nums">{money(order.totals.total)}</dd></div>
               </dl>
@@ -224,11 +217,11 @@ export function WebsiteOrderDetailPage() {
               <div className="grid gap-5 pb-5 md:grid-cols-2">
                 <div>
                   <h3 className="mb-2 text-sm font-medium text-text-primary">Tax totals</h3>
-                  <dl className="space-y-2"><Field label="Discount tax">{money(order.totals.discountTax)}</Field><Field label="Shipping tax">{money(order.totals.shippingTax)}</Field><Field label="Cart tax">{money(order.totals.cartTax)}</Field><Field label="Total tax">{money(order.totals.totalTax)}</Field></dl>
-                  {order.taxLines.length ? <div className="mt-4 space-y-2"><h4 className="text-sm font-medium text-text-primary">Tax breakdown</h4>{order.taxLines.map((line, index) => <div key={line.id ?? index} className="flex flex-wrap justify-between gap-2 text-sm text-text-secondary"><span>{line.title || line.code || 'Tax'}{line.rateId !== null ? ` · Rate ${line.rateId}` : ''}{line.compound ? ' · Compound' : ''}</span><span className="tabular-nums">Items {money(line.total)} · Shipping {money(line.shippingTotal)}</span></div>)}</div> : <p className="mt-3 text-xs text-text-secondary">No tax breakdown supplied with this order.</p>}
+                  <dl className="space-y-2"><Field label="Discount tax">{money(order.totals.discountTax)}</Field><Field label="Delivery tax">{money(order.totals.shippingTax)}</Field><Field label="Cart tax">{money(order.totals.cartTax)}</Field><Field label="Total tax">{money(order.totals.totalTax)}</Field></dl>
+                  {order.taxLines.length ? <div className="mt-4 space-y-2"><h4 className="text-sm font-medium text-text-primary">Tax breakdown</h4>{order.taxLines.map((line, index) => <div key={line.id ?? index} className="flex flex-wrap justify-between gap-2 text-sm text-text-secondary"><span>{line.title || line.code || 'Tax'}{line.rateId !== null ? ` · Rate ${line.rateId}` : ''}{line.compound ? ' · Compound' : ''}</span><span className="tabular-nums">Items {money(line.total)} · Delivery {money(line.shippingTotal)}</span></div>)}</div> : <p className="mt-3 text-xs text-text-secondary">No tax breakdown supplied with this order.</p>}
                 </div>
                 <div className="space-y-4">
-                  <div><h3 className="mb-2 text-sm font-medium text-text-primary">Shipping details</h3>{order.shippingLines.length ? order.shippingLines.map((line, index) => <div key={index} className="flex flex-wrap justify-between gap-2 text-sm text-text-secondary"><span>{line.methodTitle || line.methodId || 'Method not provided'}</span><span className="tabular-nums">{money(line.total)} · Tax {money(line.totalTax)}</span></div>) : <p className="text-sm text-text-secondary">No shipping line details supplied.</p>}</div>
+                  <div><h3 className="mb-2 text-sm font-medium text-text-primary">Delivery details</h3>{order.shippingLines.length ? order.shippingLines.map((line, index) => <div key={index} className="flex flex-wrap justify-between gap-2 text-sm text-text-secondary"><span>{line.methodTitle || line.methodId || 'Method not provided'}</span><span className="tabular-nums">{money(line.total)} · Tax {money(line.totalTax)}</span></div>) : <p className="text-sm text-text-secondary">No delivery line details supplied.</p>}</div>
                   <div><h3 className="mb-2 text-sm font-medium text-text-primary">Fees</h3>{order.feeLines.length ? order.feeLines.map((line, index) => <div key={index} className="flex flex-wrap justify-between gap-2 text-sm text-text-secondary"><span>{line.name || 'Name not provided'}{line.taxStatus ? ` · ${line.taxStatus}` : ''}</span><span className="tabular-nums">{money(line.total)} · Tax {money(line.totalTax)}</span></div>) : <p className="text-sm text-text-secondary">No fee lines supplied.</p>}</div>
                   <div><h3 className="mb-2 text-sm font-medium text-text-primary">Coupons</h3>{order.couponLines.length ? order.couponLines.map((line, index) => <div key={index} className="flex flex-wrap justify-between gap-2 text-sm text-text-secondary"><span>{line.code || 'Code not provided'}</span><span className="tabular-nums">Discount {money(line.discount)} · Tax discount {money(line.discountTax)}</span></div>) : <p className="text-sm text-text-secondary">No coupon lines supplied.</p>}</div>
                 </div>
@@ -240,10 +233,10 @@ export function WebsiteOrderDetailPage() {
           <section className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface-raised">
             <div className="flex flex-wrap items-start justify-between gap-3 p-5">
               <div><h2 className="text-base font-semibold text-text-primary">Delivery &amp; billing</h2><p className="mt-1 text-xs text-text-secondary">Addresses supplied by the website</p></div>
-              <CopyButton value={shippingAddressCopy} label="shipping address">Copy shipping address</CopyButton>
+              <CopyButton value={shippingAddressCopy} label="delivery address">Copy delivery address</CopyButton>
             </div>
             <div className="grid gap-5 border-t border-border p-5 md:grid-cols-2">
-              <div className="min-w-0"><h3 className="mb-3 text-sm font-semibold text-text-primary">Shipping address</h3><Address address={order.shipping} /></div>
+              <div className="min-w-0"><h3 className="mb-3 text-sm font-semibold text-text-primary">Delivery address</h3><Address address={order.shipping} /></div>
               <div className="min-w-0 border-t border-border pt-5 md:border-l md:border-t-0 md:pl-5 md:pt-0"><h3 className="mb-3 text-sm font-semibold text-text-primary">Billing address</h3><Address address={order.billing} /></div>
             </div>
           </section>

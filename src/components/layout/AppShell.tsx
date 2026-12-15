@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Outlet } from 'react-router-dom'
 
 import { PushDeviceProvider } from '@/components/notifications/PushDeviceProvider'
+import { PageScrollRestoration } from '@/components/layout/PageScrollRestoration'
 import { usePushDeviceContext } from '@/components/notifications/pushDeviceContext'
 import { OfflineNotice } from '@/components/pwa/OfflineNotice'
 import { UpdateAvailableBar } from '@/components/pwa/UpdateAvailableBar'
@@ -58,6 +59,7 @@ function AppShellBody() {
         <OfflineNotice />
         <UpdateAvailableBar />
         <main className="min-w-0 flex-1 bg-page p-4 lg:p-6">
+          <PageScrollRestoration />
           {runtime.isError ? <p role="status" className="mb-4 rounded-lg border border-warning bg-pending-bg p-3 text-sm">App preferences could not be refreshed. Previously loaded preferences remain in use; new sessions use safe disabled defaults until they load.</p> : null}
           <Outlet />
         </main>

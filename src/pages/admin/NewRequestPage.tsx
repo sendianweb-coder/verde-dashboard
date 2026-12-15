@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { ChevronLeft, ChevronRight, Filter, QrCode, Search, X } from 'lucide-react'
-import { useDeferredValue, useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -15,9 +15,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useCategories } from '@/hooks/useCategories'
-import { usePaginatedProducts } from '@/hooks/useProducts'
+import { usePaginatedProducts, useProducts } from '@/hooks/useProducts'
 import { useCreateProject } from '@/hooks/useProjects'
 import { useCreateRequest } from '@/hooks/useRequests'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { getErrorMessage } from '@/lib/errors'
 import { clampRequestQuantity, MIN_QUANTITY } from '@/lib/quantity'
 import { stockFilterLabels, type ProductStockFilter } from '@/lib/requestCatalog'
@@ -27,18 +28,37 @@ import type { Product, ResolvedScanItem } from '@/types/product'
 const PRODUCT_PAGE_SIZE = 12
 const EMPTY_PRODUCTS: Product[] = []
 const EMPTY_REQUEST_ITEMS: CreateRequestFormValues['items'] = []
+type NewRequestDraft = {
+  form: CreateRequestFormValues
+  selectedProject: { id: string; name: string } | null
+  catalog: { search: string; category: string; stock: ProductStockFilter; pageIndex: number }
+  products: Record<string, RequestTrayProduct>
+  newProject: { name: string; description: string }
+}
+const EMPTY_NEW_REQUEST_DRAFT: NewRequestDraft = {
+  form: { projectId: '', notes: '', items: [] }, selectedProject: null,
+  catalog: { search: '', category: 'all', stock: 'all', pageIndex: 0 }, products: {}, newProject: { name: '', description: '' },
+}
 
 export function AdminNewRequestPage() {
   const navigate = useNavigate()
   const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(false)
-  const [newProjectName, setNewProjectName] = useState('')
-  const [newProjectDescription, setNewProjectDescription] = useState('')
-  const [selectedProject, setSelectedProject] = useState<{ id: string; name: string } | null>(null)
-  const [search, setSearch] = useState('')
-  const [categoryFilter, setCategoryFilter] = useState('all')
-  const [stockFilter, setStockFilter] = useState<ProductStockFilter>('all')
-  const [pageIndex, setPageIndex] = useState(0)
-  const [selectedProductsById, setSelectedProductsById] = useState<Map<string, RequestTrayProduct>>(() => new Map())
+  const [draft, setDraft, clearDraft, draftRestored] = usePageSessionState<NewRequestDraft>('new-request', EMPTY_NEW_REQUEST_DRAFT)
+  const newProjectName = draft.newProject.name
+  const newProjectDescription = draft.newProject.description
+  const setNewProjectName = (value: string) => setDraft((current) => ({ ...current, newProject: { ...current.newProject, name: value } }))
+  const setNewProjectDescription = (value: string) => setDraft((current) => ({ ...current, newProject: { ...current.newProject, description: value } }))
+  const selectedProject = draft.selectedProject
+  const setSelectedProject = (value: { id: string; name: string } | null) => setDraft((current) => ({ ...current, selectedProject: value }))
+  const [search, setSearch] = [draft.catalog.search, (value: string) => setDraft((current) => ({ ...current, catalog: { ...current.catalog, search: value } }))] as const
+  const [categoryFilter, setCategoryFilter] = [draft.catalog.category, (value: string) => setDraft((current) => ({ ...current, catalog: { ...current.catalog, category: value } }))] as const
+  const [stockFilter, setStockFilter] = [draft.catalog.stock, (value: ProductStockFilter) => setDraft((current) => ({ ...current, catalog: { ...current.catalog, stock: value } }))] as const
+  const [pageIndex, setPageIndex] = [draft.catalog.pageIndex, (value: number | ((current: number) => number)) => setDraft((current) => ({ ...current, catalog: { ...current.catalog, pageIndex: typeof value === 'function' ? value(current.catalog.pageIndex) : value } }))] as const
+  const selectedProductsById = useMemo(() => new Map<string, RequestTrayProduct>(Object.entries(draft.products)), [draft.products])
+  const setSelectedProductsById = (update: (current: Map<string, RequestTrayProduct>) => Map<string, RequestTrayProduct>) => setDraft((current) => {
+    const products = Object.fromEntries(update(new Map(Object.entries(current.products))))
+    return JSON.stringify(current.products) === JSON.stringify(products) ? current : { ...current, products }
+  })
   const [isScanSheetOpen, setIsScanSheetOpen] = useState(false)
   const [highlightedProductId, setHighlightedProductId] = useState<string | null>(null)
   const highlightTimeoutRef = useRef<number | null>(null)
@@ -59,24 +79,23 @@ export function AdminNewRequestPage() {
     [categoryFilter, deferredSearch, pageIndex, stockFilter],
   )
   const productsQuery = usePaginatedProducts(productParams)
+  const restoredProductsQuery = useProducts(undefined, { enabled: draftRestored && draft.form.items.length > 0 })
 
   const {
     control,
     register,
     handleSubmit,
     setValue,
+    reset,
     formState: { errors },
   } = useForm<CreateRequestFormValues>({
     resolver: zodResolver(createRequestSchema),
-    defaultValues: {
-      projectId: '',
-      notes: '',
-      items: [],
-    },
+    defaultValues: draft.form,
   })
 
   const watchedProjectId = useWatch({ control, name: 'projectId' })
   const watchedItemsValue = useWatch({ control, name: 'items' })
+  const watchedNotes = useWatch({ control, name: 'notes' })
 
   const categories = categoriesQuery.data ?? []
   const products = productsQuery.data?.data ?? EMPTY_PRODUCTS
@@ -88,19 +107,32 @@ export function AdminNewRequestPage() {
 
   const allKnownProducts = useMemo(() => {
     const productMap = new Map(selectedProductsById)
-
-    products.forEach((product) => {
-      productMap.set(product.id, product)
-    })
-
+    products.forEach((product) => productMap.set(product.id, product))
+    restoredProductsQuery.data?.forEach((product) => productMap.set(product.id, product))
+    if (draftRestored && restoredProductsQuery.isSuccess) {
+      for (const item of draft.form.items) {
+        if (!productMap.has(item.productId)) productMap.set(item.productId, {
+          id: item.productId, sku: '', name: 'Unavailable product', imageUrl: null, unitOfMeasure: null, price: null,
+          category: null, totalQuantity: 0, reservedQuantity: 0, availableQuantity: 0, stockStatus: null, isActive: false, published: false,
+        })
+      }
+    }
     return productMap
-  }, [products, selectedProductsById])
+  }, [draft.form.items, draftRestored, products, restoredProductsQuery.data, restoredProductsQuery.isSuccess, selectedProductsById])
 
   const hasStockConflict = watchedItems.some((item) => {
-    const availableQuantity = allKnownProducts.get(item.productId)?.availableQuantity ?? item.availableQuantity ?? 0
-    return item.quantity > availableQuantity
+    const product = allKnownProducts.get(item.productId)
+    return !product?.isActive || (product.availableQuantity ?? item.availableQuantity ?? 0) < item.quantity
   })
-  const canSubmit = Boolean(watchedProjectId) && watchedItems.length > 0 && !hasStockConflict
+  const needsProductRefresh = draftRestored && draft.form.items.length > 0
+  const canSubmit = Boolean(watchedProjectId) && watchedItems.length > 0 && !hasStockConflict && (!needsProductRefresh || restoredProductsQuery.isSuccess)
+
+  useEffect(() => {
+    setDraft((current) => {
+      const form = { projectId: watchedProjectId ?? '', notes: watchedNotes ?? '', items: watchedItems }
+      return JSON.stringify(current.form) === JSON.stringify(form) ? current : { ...current, form }
+    })
+  }, [setDraft, watchedItems, watchedNotes, watchedProjectId])
 
   if (categoriesQuery.isLoading) {
     return <PageSkeleton />
@@ -258,6 +290,8 @@ export function AdminNewRequestPage() {
       })
 
       toast.success('Request submitted successfully')
+      clearDraft()
+      reset(EMPTY_NEW_REQUEST_DRAFT.form)
       navigate('/admin/requests')
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'create' }))
@@ -281,8 +315,7 @@ export function AdminNewRequestPage() {
       setSelectedProject({ id: project.id, name: project.name })
       setValue('projectId', project.id, { shouldValidate: true })
       setIsCreateProjectOpen(false)
-      setNewProjectName('')
-      setNewProjectDescription('')
+      setDraft((current) => ({ ...current, newProject: { name: '', description: '' } }))
       toast.success('Project created and selected.')
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'create' }))
@@ -323,7 +356,10 @@ export function AdminNewRequestPage() {
                     Project
                   </label>
 
-                  <Dialog open={isCreateProjectOpen} onOpenChange={setIsCreateProjectOpen}>
+                  <Dialog open={isCreateProjectOpen} onOpenChange={(open) => {
+                    setIsCreateProjectOpen(open)
+                    if (!open) setDraft((current) => ({ ...current, newProject: { name: '', description: '' } }))
+                  }}>
                     <DialogTrigger asChild>
                       <Button type="button" variant="secondary" size="sm">
                         Create project
@@ -570,6 +606,8 @@ export function AdminNewRequestPage() {
             onQuantityChange={updateQuantity}
             onRemove={removeProduct}
           />
+          {needsProductRefresh && !restoredProductsQuery.isSuccess ? <p role="status" className="mt-2 text-xs text-text-secondary">Refreshing selected products before this draft can be submitted.</p> : null}
+          <Button type="button" variant="secondary" className="mt-3 w-full" onClick={() => { clearDraft(); reset(EMPTY_NEW_REQUEST_DRAFT.form) }}>Discard request draft</Button>
           {errors.items?.message ? <p className="mt-2 text-xs text-error">{errors.items.message}</p> : null}
         </div>
 

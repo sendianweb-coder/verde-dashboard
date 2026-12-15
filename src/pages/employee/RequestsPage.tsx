@@ -1,6 +1,6 @@
 import type { ColumnDef } from '@tanstack/react-table'
 import { Pencil } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { useMyRequests } from '@/hooks/useRequests'
 import { getErrorMessage } from '@/lib/errors'
 import { canEditRequestItems } from '@/lib/requestEdit'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import type { InternalRequest, RequestStatus } from '@/types/request'
 
 const requestStatusFilters: Array<{ label: string; value: 'ALL' | RequestStatus }> = [
@@ -25,7 +26,7 @@ const requestStatusFilters: Array<{ label: string; value: 'ALL' | RequestStatus 
 
 export function EmployeeRequestsPage() {
   const navigate = useNavigate()
-  const [activeFilter, setActiveFilter] = useState<'ALL' | RequestStatus>('ALL')
+  const [activeFilter, setActiveFilter] = usePageSessionState<'ALL' | RequestStatus>('request-list-filter', 'ALL')
 
   const requestsQuery = useMyRequests()
 

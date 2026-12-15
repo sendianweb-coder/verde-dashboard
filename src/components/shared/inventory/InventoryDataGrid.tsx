@@ -10,6 +10,8 @@ import {
   RowApiModule,
   ScrollApiModule,
   type GridApi,
+  type GridState,
+  GridStateModule,
   RowSelectionModule,
   SelectEditorModule,
   TextEditorModule,
@@ -23,6 +25,8 @@ import { AgGridProvider, AgGridReact } from 'ag-grid-react'
 import { AlertCircle, ImageOff, ImagePlus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { usePageSessionState } from '@/hooks/usePageSessionState'
+import { getInventoryGridBrowseState } from '@/lib/inventoryGrid/browseState'
 import { gallerySyncLabel } from '@/lib/inventoryGrid/gallery'
 import { formatInventoryDateTime } from '@/lib/inventoryGrid/dateTimeCells'
 import {
@@ -42,6 +46,7 @@ if (import.meta.env.DEV) enableDevValidations()
 const modules = [
   ClientSideRowModelModule,
   ColumnApiModule,
+  GridStateModule,
   TextEditorModule,
   PinnedRowModule,
   RenderApiModule,
@@ -157,6 +162,10 @@ export function InventoryDataGrid({ rows, sheet, role, columnLayout, onColumnLay
   const [gridReadyVersion, setGridReadyVersion] = useState(0)
   const { pinnedTopRows, bodyRows } = useMemo(() => partitionInventoryGridRows(rows, pinnedDraftIds), [pinnedDraftIds, rows])
   const availableColumns = useMemo(() => getAvailableInventoryColumns(sheet.columns, role), [role, sheet.columns])
+  const browseColumnIds = useMemo(() => availableColumns.map((column) => column.key), [availableColumns])
+  const validateBrowse = useCallback((value: unknown) => getInventoryGridBrowseState(value, browseColumnIds), [browseColumnIds])
+  const [browse, setBrowse] = usePageSessionState(`inventory-grid-browse:${sheet.sheetId}`, {}, true, validateBrowse)
+  const [initialBrowse] = useState<GridState>(() => ({ ...validateBrowse(browse), partialColumnState: true }))
   const hasDraftRows = rows.some((row) => row.kind === 'draft')
   const hasRowErrors = rows.some((row) => Boolean(row.error))
   const systemColumnIds = useMemo(() => [hasRowErrors ? 'error' : null, hasDraftRows ? 'draftActions' : null].filter((columnId): columnId is string => Boolean(columnId)), [hasDraftRows, hasRowErrors])
@@ -232,6 +241,11 @@ export function InventoryDataGrid({ rows, sheet, role, columnLayout, onColumnLay
       <div className="inventory-grid-table" aria-label={`${sheet.categoryName} inventory records`} aria-busy={isBusy}>
         <AgGridReact<InventoryGridRow>
           theme={theme}
+          initialState={initialBrowse}
+          onStateUpdated={({ state }) => setBrowse((current) => {
+            const next = validateBrowse(state)
+            return JSON.stringify(current) === JSON.stringify(next) ? current : next
+          })}
           rowData={bodyRows}
           pinnedTopRowData={pinnedTopRows}
           columnDefs={columnDefs}

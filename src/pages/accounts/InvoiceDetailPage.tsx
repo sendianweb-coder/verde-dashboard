@@ -19,6 +19,7 @@ import {
 import { formatDecimal, isValidAmount, decimalsEqual } from '@/lib/accountsDecimal'
 import { getErrorMessage } from '@/lib/errors'
 import { useRuntimeSettings } from '@/hooks/useSettings'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import type { Payment } from '@/types/accounts'
 import { AccountsQueryState } from './components/AccountsQueryState'
 import { ConfirmDialog } from './components/ConfirmDialog'
@@ -26,6 +27,12 @@ import { formatInvoiceNumber, formatPaymentNumber } from './invoiceFormat'
 import { useAccountsAccess } from './useAccountsAccess'
 
 const paymentMethods = ['BANK_TRANSFER', 'CASH', 'CARD', 'CHEQUE', 'OTHER']
+const EMPTY_PAYMENT_FORM = { amount: '', method: 'BANK_TRANSFER', depositAccountId: '', paymentDate: '', reference: '', note: '' }
+const validatePaymentDraft = (value: unknown) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as typeof EMPTY_PAYMENT_FORM
+  return ['amount', 'method', 'depositAccountId', 'paymentDate', 'reference', 'note'].every((key) => typeof candidate[key as keyof typeof candidate] === 'string') ? candidate : null
+}
 
 export function AccountsInvoiceDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -40,11 +47,11 @@ export function AccountsInvoiceDetailPage() {
   const reversePayment = useReversePayment()
 
   const [voidOpen, setVoidOpen] = useState(false)
-  const [voidReason, setVoidReason] = useState('')
+  const [voidReason, setVoidReason, clearVoidReason] = usePageSessionState(`invoice-void-reason:${id}`, '')
   const [paymentOpen, setPaymentOpen] = useState(false)
-  const [paymentForm, setPaymentForm] = useState({ amount: '', method: 'BANK_TRANSFER', depositAccountId: '', paymentDate: '', reference: '', note: '' })
+  const [paymentForm, setPaymentForm, clearPaymentForm] = usePageSessionState(`invoice-payment-draft:${id}`, EMPTY_PAYMENT_FORM, true, validatePaymentDraft)
   const [reversing, setReversing] = useState<Payment | null>(null)
-  const [reversalReason, setReversalReason] = useState('')
+  const [reversalReason, setReversalReason, clearReversalReason] = usePageSessionState(`invoice-payment-reversal-reason:${reversing?.id ?? 'none'}`, '')
 
   const invoice = invoiceQuery.data
   // shortcut: the API only requires an ASSET account; payments should post to a cash/bank
@@ -69,10 +76,16 @@ export function AccountsInvoiceDetailPage() {
   const submitVoid = async () => {
     if (!invoice) return
     try {
-      await voidInvoice.mutateAsync({ id: invoice.id, reason: voidReason.trim() })
+      const refreshed = await invoiceQuery.refetch()
+      const latestInvoice = refreshed.data
+      if (refreshed.isError || !latestInvoice || !canManage || latestInvoice.status === 'VOID' || latestInvoice.status === 'PAID' || !decimalsEqual(latestInvoice.paidAmount, '0')) {
+        toast.error('This invoice is no longer available to void. Your reason is retained; review the latest invoice.')
+        return
+      }
+      await voidInvoice.mutateAsync({ id: latestInvoice.id, reason: voidReason.trim() })
       toast.success('Invoice voided')
       setVoidOpen(false)
-      setVoidReason('')
+      clearVoidReason()
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'cancel' }))
     }
@@ -81,8 +94,14 @@ export function AccountsInvoiceDetailPage() {
   const submitPayment = async () => {
     if (!invoice) return
     try {
+      const refreshed = await invoiceQuery.refetch()
+      const latestInvoice = refreshed.data
+      if (refreshed.isError || !latestInvoice || !canManage || !['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'].includes(latestInvoice.status)) {
+        toast.error('This invoice is no longer available for payment. Your draft is retained; review the latest invoice.')
+        return
+      }
       await createPayment.mutateAsync({
-        invoiceId: invoice.id,
+        invoiceId: latestInvoice.id,
         amount: paymentForm.amount,
         method: paymentForm.method,
         depositAccountId: paymentForm.depositAccountId,
@@ -92,7 +111,7 @@ export function AccountsInvoiceDetailPage() {
       })
       toast.success('Payment recorded')
       setPaymentOpen(false)
-      setPaymentForm({ amount: '', method: 'BANK_TRANSFER', depositAccountId: '', paymentDate: '', reference: '', note: '' })
+      clearPaymentForm()
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'create' }))
     }
@@ -101,10 +120,16 @@ export function AccountsInvoiceDetailPage() {
   const submitReversal = async () => {
     if (!reversing) return
     try {
-      await reversePayment.mutateAsync({ id: reversing.id, reason: reversalReason.trim() })
+      const refreshed = await invoiceQuery.refetch()
+      const latestPayment = refreshed.data?.payments?.find((payment) => payment.id === reversing.id)
+      if (refreshed.isError || latestPayment?.status !== 'COMPLETED') {
+        toast.error('This payment is no longer available to reverse. Your reason is retained; review the latest invoice.')
+        return
+      }
+      await reversePayment.mutateAsync({ id: latestPayment.id, reason: reversalReason.trim() })
       toast.success('Payment reversed')
+      clearReversalReason()
       setReversing(null)
-      setReversalReason('')
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'cancel' }))
     }
@@ -254,7 +279,7 @@ export function AccountsInvoiceDetailPage() {
 
       <ConfirmDialog
         open={voidOpen}
-        onOpenChange={(open) => { setVoidOpen(open); if (!open) setVoidReason('') }}
+        onOpenChange={(open) => { setVoidOpen(open); if (!open) clearVoidReason() }}
         title="Void this invoice?"
         description="A reversing entry will be posted. Invoices with payments cannot be voided."
         confirmLabel="Void invoice"
@@ -269,7 +294,7 @@ export function AccountsInvoiceDetailPage() {
 
       <ConfirmDialog
         open={Boolean(reversing)}
-        onOpenChange={(open) => { if (!open) { setReversing(null); setReversalReason('') } }}
+        onOpenChange={(open) => { if (!open) { clearReversalReason(); setReversing(null) } }}
         title="Reverse this payment?"
         description="The payment stays on record and a reversing journal entry restores the invoice balance."
         confirmLabel="Reverse payment"
@@ -285,7 +310,7 @@ export function AccountsInvoiceDetailPage() {
       {paymentOpen ? (
         <ConfirmDialog
           open={paymentOpen}
-          onOpenChange={setPaymentOpen}
+          onOpenChange={(open) => { setPaymentOpen(open); if (!open) clearPaymentForm() }}
           title="Record payment"
           description={`Outstanding balance: ${formatDecimal(invoice.balanceDue)} ${invoice.currency}`}
           confirmLabel="Record payment"

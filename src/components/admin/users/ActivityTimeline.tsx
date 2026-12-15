@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronUp, RefreshCw } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronUp, CircleX, RefreshCw } from 'lucide-react'
 import { useState, type RefObject } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -142,7 +142,9 @@ function DetailPanel({ event, panelId }: { event: UserActivityEvent; panelId: st
 
 function ActivityRow({ event, showDate }: { event: UserActivityEvent; showDate: boolean }) {
   const [isExpanded, setIsExpanded] = useState(false)
-  const Icon = ACTIVITY_CATEGORY_ICONS[event.category]
+  const isRejected = event.status?.to === 'Rejected'
+  const Icon = isRejected ? CircleX : ACTIVITY_CATEGORY_ICONS[event.category]
+  const iconTint = isRejected ? 'border-transparent bg-rejected-bg text-rejected-text' : ACTIVITY_CATEGORY_TINTS[event.category]
   const hasDetail = Boolean(event.status || event.detail)
   const panelId = `activity-detail-${event.id}`
   const timestamp = showDate ? formatActivityTimestamp(event) : formatActivityTime(event.occurredAt)
@@ -153,7 +155,7 @@ function ActivityRow({ event, showDate }: { event: UserActivityEvent; showDate: 
       <div className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-start gap-3 px-4 py-3 transition-colors duration-fast hover:bg-surface/70 motion-reduce:transition-none">
         <span
           aria-hidden
-          className={cn('mt-0.5 flex size-7 items-center justify-center rounded-lg border', ACTIVITY_CATEGORY_TINTS[event.category])}
+          className={cn('mt-0.5 flex size-7 items-center justify-center rounded-lg border', iconTint)}
         >
           <Icon className="size-[15px]" />
         </span>

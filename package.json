@@ -8,9 +8,10 @@
     "build": "tsc -b && vite build && node scripts/stampPwaBuild.mjs",
     "lint": "eslint .",
     "preview": "vite preview",
+    "test:search": "node src/lib/globalSearch.test.ts",
     "test:quantities": "node src/lib/quantity.test.ts",
-    "test:website-orders": "node src/lib/websiteOrders.test.ts",
-    "test:inventory-grid": "node src/lib/inventoryGrid/gridAdapter.test.ts && node src/lib/inventoryGrid/gallery.test.ts",
+    "test:website-orders": "node src/lib/websiteOrders.test.ts && node src/lib/websiteOrderDetail.test.ts",
+    "test:inventory-grid": "node src/lib/inventoryGrid/gridAdapter.test.ts && node src/lib/inventoryGrid/gallery.test.ts && node src/lib/inventoryGrid/browseState.test.ts",
     "test:requests": "node src/lib/requestEdit.test.ts",
     "test:permissions": "node src/lib/permissions.test.ts && node src/lib/productPrice.test.ts",
     "test:realtime": "node src/lib/realtimeNotifications.test.mjs",
@@ -20,7 +21,8 @@
     "test:pwa": "node --test src/lib/pwa/pwa.test.mjs",
     "test:notifications": "node --test src/lib/notifications.test.mjs src/lib/notificationUi.test.mjs",
     "test:projects": "node src/lib/projectHub.test.mjs && node src/lib/projectHubCache.test.mjs",
-    "test:products-list": "node src/lib/productsListState.test.ts && node src/pages/shared/productsNavigation.test.mjs",
+    "test:products-list": "node src/lib/productsListState.test.ts && node src/lib/productCatalog.test.ts && node src/pages/shared/productsNavigation.test.mjs",
+    "test:page-state": "node src/lib/pageSessionState.test.ts && node src/lib/dataTableState.test.ts && node src/lib/userProfileDraft.test.ts && node src/lib/requestReturnDraft.test.ts && node src/lib/requestEditDraft.test.ts && node src/lib/pageSessionWiring.test.mjs",
     "test:push": "node --test src/lib/pwa/push.test.mjs"
   },
   "dependencies": {

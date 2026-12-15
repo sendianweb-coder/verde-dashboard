@@ -1,5 +1,5 @@
 import { Clock, FolderKanban, Package, Search, ShoppingCart } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useRef } from 'react'
 import type { ElementType, KeyboardEvent, ReactNode } from 'react'
 
 import { OrderAnalyticsPanel } from '@/components/admin/dashboard/OrderAnalyticsPanel'
@@ -9,6 +9,7 @@ import { StatusBadge } from '@/components/shared/StatusBadge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useAdminDashboardOverview } from '@/hooks/useAdmin'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { useAdminRequestQueue } from '@/hooks/useAdmin'
 import { useOrders } from '@/hooks/useOrders'
 import { getErrorMessage } from '@/lib/errors'
@@ -117,14 +118,23 @@ function ActivitySummaryPill({ label, value }: { label: string; value: number })
   )
 }
 
+const DEFAULT_DASHBOARD_BROWSE = { requestSearch: '', orderSearch: '', activitySearch: '', activeTab: 'overview' as 'overview' | 'analytics' }
+const validateDashboardBrowse = (value: unknown) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as typeof DEFAULT_DASHBOARD_BROWSE
+  return typeof candidate.requestSearch === 'string' && typeof candidate.orderSearch === 'string' && typeof candidate.activitySearch === 'string' && (candidate.activeTab === 'overview' || candidate.activeTab === 'analytics') ? candidate : null
+}
+
 export function AdminDashboardPage() {
   const overviewQuery = useAdminDashboardOverview()
   const requestQueueQuery = useAdminRequestQueue({ status: 'PENDING', page: 1, limit: 5 })
   const ordersQuery = useOrders()
-  const [requestSearch, setRequestSearch] = useState('')
-  const [orderSearch, setOrderSearch] = useState('')
-  const [activitySearch, setActivitySearch] = useState('')
-  const [activeTab, setActiveTab] = useState<'overview' | 'analytics'>('overview')
+  const [browse, setBrowse] = usePageSessionState('admin-dashboard-browse', DEFAULT_DASHBOARD_BROWSE, true, validateDashboardBrowse)
+  const { requestSearch, orderSearch, activitySearch, activeTab } = browse
+  const setRequestSearch = (requestSearch: string) => setBrowse((current) => ({ ...current, requestSearch }))
+  const setOrderSearch = (orderSearch: string) => setBrowse((current) => ({ ...current, orderSearch }))
+  const setActivitySearch = (activitySearch: string) => setBrowse((current) => ({ ...current, activitySearch }))
+  const setActiveTab = (activeTab: typeof browse.activeTab) => setBrowse((current) => ({ ...current, activeTab }))
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
   const selectTab = (index: number) => {
     const tab = index === 0 ? 'overview' : 'analytics'

@@ -1,8 +1,8 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { ChevronLeft, ChevronRight, Filter, QrCode, Search, X } from 'lucide-react'
-import { useDeferredValue, useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -22,35 +22,58 @@ import { getErrorMessage } from '@/lib/errors'
 import { clampRequestQuantity, MIN_QUANTITY } from '@/lib/quantity'
 import { stockFilterLabels, type ProductStockFilter } from '@/lib/requestCatalog'
 import { createRequestSchema, type CreateRequestFormValues } from '@/lib/validators'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import type { Product, ResolvedScanItem } from '@/types/product'
 
 const PRODUCT_PAGE_SIZE = 12
 const EMPTY_PRODUCTS: Product[] = []
 const EMPTY_REQUEST_ITEMS: CreateRequestFormValues['items'] = []
 
+type EmployeeRequestDraft = {
+  form: CreateRequestFormValues
+  selectedProject: { id: string; name: string } | null
+  selectedProducts: RequestTrayProduct[]
+  browse: { search: string; categoryFilter: string; stockFilter: ProductStockFilter; pageIndex: number }
+  newProject: { name: string; description: string; open: boolean }
+}
+
+function validateEmployeeRequestDraft(value: unknown): EmployeeRequestDraft | null {
+  if (!value || typeof value !== 'object') return null
+  const draft = value as Partial<EmployeeRequestDraft>
+  if (!draft.form || typeof draft.form.projectId !== 'string' || typeof draft.form.notes !== 'string' || !Array.isArray(draft.form.items)) return null
+  if (!draft.browse || typeof draft.browse.search !== 'string' || typeof draft.browse.categoryFilter !== 'string' || !['all', 'in-stock', 'low-stock', 'out-of-stock'].includes(draft.browse.stockFilter) || !Number.isSafeInteger(draft.browse.pageIndex) || draft.browse.pageIndex < 0) return null
+  return draft as EmployeeRequestDraft
+}
+
 export function EmployeeNewRequestPage() {
   const navigate = useNavigate()
-  const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(false)
-  const [newProjectName, setNewProjectName] = useState('')
-  const [newProjectDescription, setNewProjectDescription] = useState('')
-  const [selectedProject, setSelectedProject] = useState<{ id: string; name: string } | null>(null)
+  const location = useLocation()
   const [searchParams] = useSearchParams()
   const searchParam = searchParams.get('search')?.trim() ?? ''
-  const [search, setSearch] = useState(searchParam)
-  const [appliedSearchParam, setAppliedSearchParam] = useState(searchParam)
-  const [categoryFilter, setCategoryFilter] = useState('all')
-  const [stockFilter, setStockFilter] = useState<ProductStockFilter>('all')
-  const [pageIndex, setPageIndex] = useState(0)
-  const [selectedProductsById, setSelectedProductsById] = useState<Map<string, RequestTrayProduct>>(() => new Map())
+  const [draft, setDraft, clearDraft] = usePageSessionState<EmployeeRequestDraft | null>('employee-new-request', null, true, validateEmployeeRequestDraft)
+  const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(draft?.newProject.open ?? false)
+  const [newProjectName, setNewProjectName] = useState(draft?.newProject.name ?? '')
+  const [newProjectDescription, setNewProjectDescription] = useState(draft?.newProject.description ?? '')
+  const [selectedProject, setSelectedProject] = useState<{ id: string; name: string } | null>(draft?.selectedProject ?? null)
+  const [search, setSearch] = useState(searchParam || draft?.browse.search || '')
+  const [appliedSearchLocation, setAppliedSearchLocation] = useState(location.key)
+  const [categoryFilter, setCategoryFilter] = useState(searchParam ? 'all' : draft?.browse.categoryFilter ?? 'all')
+  const [stockFilter, setStockFilter] = useState<ProductStockFilter>(searchParam ? 'all' : draft?.browse.stockFilter ?? 'all')
+  const [pageIndex, setPageIndex] = useState(searchParam ? 0 : draft?.browse.pageIndex ?? 0)
+  const [selectedProductsById, setSelectedProductsById] = useState<Map<string, RequestTrayProduct>>(() => new Map((draft?.selectedProducts ?? []).map((product) => [product.id, product])))
   const [isScanSheetOpen, setIsScanSheetOpen] = useState(false)
   const [highlightedProductId, setHighlightedProductId] = useState<string | null>(null)
   const highlightTimeoutRef = useRef<number | null>(null)
   const deferredSearch = useDeferredValue(search)
 
-  if (searchParam !== appliedSearchParam) {
-    setAppliedSearchParam(searchParam)
+  if (location.key !== appliedSearchLocation) {
+    setAppliedSearchLocation(location.key)
     setSearch(searchParam)
     setPageIndex(0)
+    if (searchParam) {
+      setCategoryFilter('all')
+      setStockFilter('all')
+    }
   }
 
   const categoriesQuery = useCategories()
@@ -77,14 +100,11 @@ export function EmployeeNewRequestPage() {
     formState: { errors },
   } = useForm<CreateRequestFormValues>({
     resolver: zodResolver(createRequestSchema),
-    defaultValues: {
-      projectId: '',
-      notes: '',
-      items: [],
-    },
+    defaultValues: draft?.form ?? { projectId: '', notes: '', items: [] },
   })
 
   const watchedProjectId = useWatch({ control, name: 'projectId' })
+  const watchedNotes = useWatch({ control, name: 'notes' }) ?? ''
   const watchedItemsValue = useWatch({ control, name: 'items' })
 
   const categories = categoriesQuery.data ?? []
@@ -94,6 +114,16 @@ export function EmployeeNewRequestPage() {
   const watchedItems = watchedItemsValue ?? EMPTY_REQUEST_ITEMS
   const selectedProductIds = useMemo(() => new Set(watchedItems.map((item) => item.productId)), [watchedItems])
   const hasActiveFilters = categoryFilter !== 'all' || stockFilter !== 'all'
+
+  useEffect(() => {
+    setDraft({
+      form: { projectId: watchedProjectId ?? '', notes: watchedNotes, items: watchedItems },
+      selectedProject,
+      selectedProducts: [...selectedProductsById.values()],
+      browse: { search, categoryFilter, stockFilter, pageIndex },
+      newProject: { name: newProjectName, description: newProjectDescription, open: isCreateProjectOpen },
+    })
+  }, [categoryFilter, isCreateProjectOpen, newProjectDescription, newProjectName, pageIndex, search, selectedProductsById, selectedProject, setDraft, stockFilter, watchedItems, watchedNotes, watchedProjectId])
 
   const allKnownProducts = useMemo(() => {
     const productMap = new Map(selectedProductsById)
@@ -267,10 +297,17 @@ export function EmployeeNewRequestPage() {
       })
 
       toast.success('Request submitted successfully')
+      clearDraft()
       navigate('/employee/requests')
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'create' }))
     }
+  }
+
+  const closeCreateProject = () => {
+    setIsCreateProjectOpen(false)
+    setNewProjectName('')
+    setNewProjectDescription('')
   }
 
   const handleCreateProject = async () => {
@@ -289,9 +326,7 @@ export function EmployeeNewRequestPage() {
 
       setSelectedProject({ id: project.id, name: project.name })
       setValue('projectId', project.id, { shouldValidate: true })
-      setIsCreateProjectOpen(false)
-      setNewProjectName('')
-      setNewProjectDescription('')
+      closeCreateProject()
       toast.success('Project created and selected.')
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'create' }))
@@ -332,7 +367,7 @@ export function EmployeeNewRequestPage() {
                     Project
                   </label>
 
-                  <Dialog open={isCreateProjectOpen} onOpenChange={setIsCreateProjectOpen}>
+                  <Dialog open={isCreateProjectOpen} onOpenChange={(open) => open ? setIsCreateProjectOpen(true) : closeCreateProject()}>
                     <DialogTrigger asChild>
                       <Button type="button" variant="secondary" size="sm">
                         Create project
@@ -370,7 +405,7 @@ export function EmployeeNewRequestPage() {
                         </div>
 
                         <div className="flex justify-end gap-2">
-                          <Button type="button" variant="secondary" onClick={() => setIsCreateProjectOpen(false)}>
+                          <Button type="button" variant="secondary" onClick={closeCreateProject}>
                             Cancel
                           </Button>
                           <Button type="button" disabled={createProjectMutation.isPending} onClick={handleCreateProject}>

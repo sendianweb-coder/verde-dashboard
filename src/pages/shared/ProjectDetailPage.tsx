@@ -1,6 +1,6 @@
 import { ArrowLeft } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useMemo } from 'react'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { PageHeader } from '@/components/layout/PageHeader'
 import { EmptyState } from '@/components/shared/EmptyState'
@@ -12,6 +12,7 @@ import { useProjectHub, useProjectHubActivity, useProjectHubProducts } from '@/h
 import { useProjectSectionLists, type ProjectListSectionKey } from '@/hooks/useProjectSectionLists'
 import { getErrorMessage } from '@/lib/errors'
 import { buildProjectPageQuery } from '@/lib/projectHub/pagination'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import type { PageParams } from '@/components/shared/projects/ProjectSectionTable'
 
 interface ProjectDetailPageProps {
@@ -35,23 +36,31 @@ const SECTION_LABELS: Record<SectionKey, string> = {
 /** Viewing-only project details: what moved, when, how much, and where — money lives in Accounts. */
 export function ProjectDetailPage({ backPath }: ProjectDetailPageProps) {
   const navigate = useNavigate()
+  const location = useLocation()
   const { id = '' } = useParams()
-  const [section, setSection] = useState<SectionKey>('history')
+  const validateSection = useMemo(() => (value: unknown): SectionKey | null => value === 'history' || value === 'products' || value === 'information' ? value : null, [])
+  const [section, setSection] = usePageSessionState<SectionKey>(`project-tab:${id}`, 'history', true, validateSection)
 
   const hubQuery = useProjectHub(id)
 
   // Sections fetch on demand with their own page, search, and filter state.
-  const { sections, resetSections, setSectionPage, setSectionPageSize, setSectionSearchDraft, commitSectionSearch, setSectionType } = useProjectSectionLists()
+  const { sections, setSectionPage, setSectionPageSize, setSectionSearchDraft, commitSectionSearch, setSectionType } = useProjectSectionLists()
   const products = useProjectHubProducts(id, buildProjectPageQuery(sections.products), section === 'products')
   const activity = useProjectHubActivity(id, buildProjectPageQuery(sections.history), section === 'history')
 
   const hub = hubQuery.data
   const project = hub?.project
 
-  // One project's search/page must not confuse the next one.
-  useEffect(() => {
-    resetSections()
-  }, [id, resetSections])
+  const navigationState = location.state && typeof location.state === 'object' ? location.state as { returnTo?: unknown } : null
+  const returnTo = useMemo(() => {
+    if (typeof navigationState?.returnTo !== 'string') return backPath
+    try {
+      const url = new URL(navigationState.returnTo, window.location.origin)
+      return url.origin === window.location.origin && url.pathname === backPath ? `${url.pathname}${url.search}` : backPath
+    } catch {
+      return backPath
+    }
+  }, [backPath, navigationState?.returnTo])
 
   if (hubQuery.isLoading) {
     return <PageSkeleton />
@@ -74,7 +83,7 @@ export function ProjectDetailPage({ backPath }: ProjectDetailPageProps) {
         title={project.name}
         subtitle={[project.client ?? null, project.location ?? null].filter(Boolean).join(' · ')}
         action={
-          <Button type="button" variant="outline" onClick={() => navigate(backPath)}>
+          <Button type="button" variant="outline" onClick={() => navigate(returnTo)}>
             <ArrowLeft className="size-4" />
             Back to projects
           </Button>

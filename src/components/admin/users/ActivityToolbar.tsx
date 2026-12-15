@@ -6,6 +6,7 @@ import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import {
   ACTIVITY_CATEGORY_OPTIONS,
@@ -36,18 +37,17 @@ interface ControlProps {
   projectsError: boolean
 }
 
-function SearchControl({ filters, onChange }: Pick<ControlProps, 'filters' | 'onChange'>) {
-  const [draft, setDraft] = useState(filters.q)
-  const [committedQuery, setCommittedQuery] = useState(filters.q)
+type ActivitySearchDraft = { text: string; committedQuery: string }
+const validateActivitySearchDraft = (value: unknown): ActivitySearchDraft | null => value && typeof value === 'object' && !Array.isArray(value) && typeof (value as ActivitySearchDraft).text === 'string' && typeof (value as ActivitySearchDraft).committedQuery === 'string' ? value as ActivitySearchDraft : null
 
-  // Re-sync the draft when the URL query changes outside this input (for example Clear filters).
-  if (committedQuery !== filters.q) {
-    setCommittedQuery(filters.q)
-    setDraft(filters.q)
-  }
+function SearchControl({ filters, onChange }: Pick<ControlProps, 'filters' | 'onChange'>) {
+  const [draft, setDraft] = usePageSessionState<ActivitySearchDraft>('user-activity-search-draft', { text: filters.q, committedQuery: filters.q }, true, validateActivitySearchDraft)
+
+  // Re-sync the uncommitted search when the URL query changes outside this input.
+  if (draft.committedQuery !== filters.q) setDraft({ text: filters.q, committedQuery: filters.q })
 
   const commit = () => {
-    const nextQuery = draft.trim()
+    const nextQuery = draft.text.trim()
     if (nextQuery !== filters.q) {
       onChange({ q: nextQuery })
     }
@@ -59,8 +59,8 @@ function SearchControl({ filters, onChange }: Pick<ControlProps, 'filters' | 'on
       <Input
         aria-label="Search recorded activity"
         placeholder="Search action, reference or project"
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        value={draft.text}
+        onChange={(event) => setDraft((current) => ({ ...current, text: event.target.value }))}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
             event.preventDefault()

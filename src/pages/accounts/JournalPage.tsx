@@ -15,6 +15,7 @@ import {
   useReverseJournalEntry,
   useAccounts,
 } from '@/hooks/useAccounts'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { decimalsEqual, formatDecimal, isValidAmount, parseDecimalScaled, sumDecimals } from '@/lib/accountsDecimal'
 import { getErrorMessage } from '@/lib/errors'
 import type { Account } from '@/types/accounts'
@@ -31,20 +32,36 @@ interface DraftLine {
 
 const emptyLine = (): DraftLine => ({ accountId: '', description: '', debit: '', credit: '' })
 const PAGE_SIZE = 20
+const EMPTY_JOURNAL_COMPOSER = { entryDate: '', description: '', lines: [emptyLine(), emptyLine()] }
+const validateJournalComposer = (value: unknown) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as typeof EMPTY_JOURNAL_COMPOSER
+  return typeof candidate.entryDate === 'string' && typeof candidate.description === 'string' && Array.isArray(candidate.lines) && candidate.lines.length >= 2 && candidate.lines.every((line) => line && ['accountId', 'description', 'debit', 'credit'].every((key) => typeof line[key as keyof DraftLine] === 'string')) ? candidate : null
+}
+const validateJournalBrowse = (value: unknown) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as { offset?: unknown; sourceType?: unknown; from?: unknown; to?: unknown }
+  return Number.isSafeInteger(candidate.offset) && Number(candidate.offset) >= 0 && ['sourceType', 'from', 'to'].every((key) => typeof candidate[key as keyof typeof candidate] === 'string') ? candidate as { offset: number; sourceType: string; from: string; to: string } : null
+}
 
 export function AccountsJournalPage() {
   const { canManage } = useAccountsAccess()
-  const [offset, setOffset] = useState(0)
-  const [sourceType, setSourceType] = useState('')
-  const [range, setRange] = useState({ from: '', to: '' })
+  const [browse, setBrowse] = usePageSessionState('accounts-journal-browse', { offset: 0, sourceType: '', from: '', to: '' }, true, validateJournalBrowse)
+  const { offset, sourceType, from, to } = browse
+  const range = { from, to }
   const [composerOpen, setComposerOpen] = useState(false)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [reversalTarget, setReversalTarget] = useState<string | null>(null)
-  const [reversalReason, setReversalReason] = useState('')
+  const [reversalReason, setReversalReason, clearReversalReason] = usePageSessionState(`journal-reversal-reason:${reversalTarget ?? 'none'}`, '')
 
-  const [entryDate, setEntryDate] = useState('')
-  const [description, setDescription] = useState('')
-  const [lines, setLines] = useState<DraftLine[]>([emptyLine(), emptyLine()])
+  const [composer, setComposer, clearComposer] = usePageSessionState('journal-entry-draft', EMPTY_JOURNAL_COMPOSER, true, validateJournalComposer)
+  const { entryDate, description, lines } = composer
+  const setRange = (next: typeof range) => setBrowse((current) => ({ ...current, ...next, offset: 0 }))
+  const setOffset = (offset: number) => setBrowse((current) => ({ ...current, offset }))
+  const setSourceType = (sourceType: string) => setBrowse((current) => ({ ...current, sourceType, offset: 0 }))
+  const setEntryDate = (entryDate: string) => setComposer((current) => ({ ...current, entryDate }))
+  const setDescription = (description: string) => setComposer((current) => ({ ...current, description }))
+  const setLines = (lines: DraftLine[]) => setComposer((current) => ({ ...current, lines }))
 
   const accountsQuery = useAccounts(undefined, composerOpen)
   const journal = useJournalEntries(
@@ -89,11 +106,7 @@ export function AccountsJournalPage() {
     parseDecimalScaled(totalDebit) !== null &&
     (parseDecimalScaled(totalDebit) ?? 0n) > 0n
 
-  const resetComposer = () => {
-    setEntryDate('')
-    setDescription('')
-    setLines([emptyLine(), emptyLine()])
-  }
+  const resetComposer = () => clearComposer()
 
   const submitComposer = async () => {
     try {
@@ -118,10 +131,16 @@ export function AccountsJournalPage() {
   const submitReversal = async () => {
     if (!reversalTarget) return
     try {
+      const refreshed = await journal.refetch()
+      const latestEntry = refreshed.data?.data.find((entry) => entry.id === reversalTarget)
+      if (refreshed.isError || !latestEntry || latestEntry.status !== 'POSTED' || latestEntry.reversalOfId) {
+        toast.error('This journal entry is no longer available to reverse. Your reason is retained; review the latest entry.')
+        return
+      }
       await reverseEntry.mutateAsync({ id: reversalTarget, reason: reversalReason.trim() })
       toast.success('Reversing entry posted')
+      clearReversalReason()
       setReversalTarget(null)
-      setReversalReason('')
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'update' }))
     }
@@ -397,7 +416,7 @@ export function AccountsJournalPage() {
 
       <ConfirmDialog
         open={Boolean(reversalTarget)}
-        onOpenChange={(open) => { if (!open) { setReversalTarget(null); setReversalReason('') } }}
+        onOpenChange={(open) => { if (!open) { clearReversalReason(); setReversalTarget(null) } }}
         title="Reverse journal entry"
         description="A new equal-and-opposite entry will be posted. The original entry stays in the ledger."
         confirmLabel="Post reversal"

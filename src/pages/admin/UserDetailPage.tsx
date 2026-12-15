@@ -255,7 +255,7 @@ export function AdminUserDetailPage() {
         headingRef={headingRef}
       />
 
-      {canEditProfile ? <EditUserProfileDialog open={isEditProfileOpen} onOpenChange={setIsEditProfileOpen} profile={profile} /> : null}
+      {canEditProfile ? <EditUserProfileDialog open={isEditProfileOpen} onOpenChange={setIsEditProfileOpen} profile={profile} refreshProfile={async () => { const result = await activityQuery.refetch(); return result.isError ? undefined : result.data?.profile }} /> : null}
     </section>
   )
 }

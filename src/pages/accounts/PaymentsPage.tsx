@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useInvoices, usePayments, useReversePayment } from '@/hooks/useAccounts'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { formatDecimal } from '@/lib/accountsDecimal'
 import { getErrorMessage } from '@/lib/errors'
 import type { Payment } from '@/types/accounts'
@@ -18,12 +19,18 @@ import { useAccountsAccess } from './useAccountsAccess'
 
 const PAGE_SIZE = 20
 
+const validatePaymentsBrowse = (value: unknown) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as { invoiceFilter?: unknown; offset?: unknown }
+  return typeof candidate.invoiceFilter === 'string' && Number.isSafeInteger(candidate.offset) && Number(candidate.offset) >= 0 ? candidate as { invoiceFilter: string; offset: number } : null
+}
+
 export function AccountsPaymentsPage() {
   const { canManage } = useAccountsAccess()
-  const [invoiceFilter, setInvoiceFilter] = useState('')
-  const [offset, setOffset] = useState(0)
+  const [browse, setBrowse] = usePageSessionState('accounts-payments-browse', { invoiceFilter: '', offset: 0 }, true, validatePaymentsBrowse)
+  const { invoiceFilter, offset } = browse
   const [reversing, setReversing] = useState<Payment | null>(null)
-  const [reason, setReason] = useState('')
+  const [reason, setReason, clearReason] = usePageSessionState(`payment-reversal-reason:${reversing?.id ?? 'none'}`, '')
 
   const payments = usePayments({ limit: PAGE_SIZE, offset, ...(invoiceFilter ? { invoiceId: invoiceFilter } : {}) })
   const invoices = useInvoices({ limit: 100, offset: 0 }, true)
@@ -37,10 +44,16 @@ export function AccountsPaymentsPage() {
   const submitReversal = async () => {
     if (!reversing) return
     try {
-      await reversePayment.mutateAsync({ id: reversing.id, reason: reason.trim() })
+      const refreshed = await payments.refetch()
+      const latestPayment = refreshed.data?.data.find((payment) => payment.id === reversing.id)
+      if (refreshed.isError || latestPayment?.status !== 'COMPLETED') {
+        toast.error('This payment is no longer available to reverse. Your reason is retained; review the latest payment.')
+        return
+      }
+      await reversePayment.mutateAsync({ id: latestPayment.id, reason: reason.trim() })
       toast.success('Payment reversed')
+      clearReason()
       setReversing(null)
-      setReason('')
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'cancel' }))
     }
@@ -59,7 +72,7 @@ export function AccountsPaymentsPage() {
           <select
             className="h-9 min-w-[16rem] rounded-lg border border-border bg-background px-3 text-sm"
             value={invoiceFilter}
-            onChange={(event) => { setInvoiceFilter(event.target.value); setOffset(0) }}
+            onChange={(event) => setBrowse({ invoiceFilter: event.target.value, offset: 0 })}
           >
             <option value="">All invoices</option>
             {(invoices.data?.data ?? []).map((invoice) => (
@@ -130,8 +143,8 @@ export function AccountsPaymentsPage() {
           <div className="mt-3 flex items-center justify-between text-sm text-text-secondary">
             <span>{total} payments</span>
             <div className="flex gap-2">
-              <Button type="button" variant="secondary" size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Previous</Button>
-              <Button type="button" variant="secondary" size="sm" disabled={!hasNext} onClick={() => setOffset(offset + PAGE_SIZE)}>Next</Button>
+              <Button type="button" variant="secondary" size="sm" disabled={offset === 0} onClick={() => setBrowse((current) => ({ ...current, offset: Math.max(0, offset - PAGE_SIZE) }))}>Previous</Button>
+              <Button type="button" variant="secondary" size="sm" disabled={!hasNext} onClick={() => setBrowse((current) => ({ ...current, offset: offset + PAGE_SIZE }))}>Next</Button>
             </div>
           </div>
         </>
@@ -139,7 +152,7 @@ export function AccountsPaymentsPage() {
 
       <ConfirmDialog
         open={Boolean(reversing)}
-        onOpenChange={(open) => { if (!open) { setReversing(null); setReason('') } }}
+        onOpenChange={(open) => { if (!open) { clearReason(); setReversing(null) } }}
         title="Reverse this payment?"
         description="The payment remains visible as REVERSED and a reversing journal entry restores the invoice balance."
         confirmLabel="Reverse payment"

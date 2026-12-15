@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -9,15 +9,17 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useJournalEntries, useProfitAndLoss, useTrialBalance } from '@/hooks/useAccounts'
 import { formatDecimal, sumDecimals } from '@/lib/accountsDecimal'
 import { AccountsQueryState } from './components/AccountsQueryState'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { useAccountsAccess } from './useAccountsAccess'
 
 const toDateInput = (date: Date) => date.toISOString().slice(0, 10)
 const startOfMonth = (date: Date) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1))
 const endOfDay = (date: Date) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 23, 59, 59, 999))
+const validateDateInput = (value: unknown) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null
 
 export function AccountsOverviewPage() {
   const { canManage } = useAccountsAccess()
-  const [asOf, setAsOf] = useState(toDateInput(new Date()))
+  const [asOf, setAsOf] = usePageSessionState('accounts-overview-date', toDateInput(new Date()), true, validateDateInput)
 
   const asOfDate = useMemo(() => endOfDay(new Date(`${asOf}T00:00:00.000Z`)), [asOf])
   const periodStart = useMemo(() => startOfMonth(asOfDate), [asOfDate])

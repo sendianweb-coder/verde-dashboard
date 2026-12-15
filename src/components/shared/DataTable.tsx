@@ -11,7 +11,7 @@ import {
   useReactTable,
 } from '@tanstack/react-table'
 import { Search } from 'lucide-react'
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
 import { EmptyState } from '@/components/shared/EmptyState'
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner'
@@ -19,6 +19,8 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
+import { getSortableColumnIds, sanitizeTableSorting } from '@/lib/dataTableState'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 
 import { DataTablePagination } from './DataTablePagination'
 
@@ -42,6 +44,8 @@ interface DataTableProps<TData> {
   enableSearch?: boolean
   enableRowSelection?: boolean
   filters?: ReactNode
+  toolbar?: ReactNode
+  manualSorting?: boolean
   actions?: ReactNode
   pageSizeOptions?: number[]
   initialPageSize?: number
@@ -57,6 +61,10 @@ interface DataTableProps<TData> {
   onRowClick?: (row: TData) => void
   sorting?: SortingState
   onSortingChange?: (updater: SortingState | ((old: SortingState) => SortingState)) => void
+  /** Stable identifier when a route renders more than one table. */
+  stateKey?: string
+  /** Set false when browse state is already represented by the URL. */
+  persistBrowsing?: boolean
 }
 
 export function DataTable<TData>({
@@ -78,6 +86,8 @@ export function DataTable<TData>({
   enableSearch = true,
   enableRowSelection = false,
   filters,
+  toolbar,
+  manualSorting = false,
   actions,
   pageSizeOptions,
   initialPageSize = 10,
@@ -93,20 +103,49 @@ export function DataTable<TData>({
   onRowClick,
   sorting: propSorting,
   onSortingChange: propOnSortingChange,
+  stateKey,
+  persistBrowsing = true,
 }: DataTableProps<TData>) {
-  const [internalSorting, setInternalSorting] = useState<SortingState>([])
-  const sorting = propSorting ?? internalSorting
-  const setSorting = propOnSortingChange ?? setInternalSorting
-  const [globalFilter, setGlobalFilter] = useState('')
+  const initialBrowse = useMemo(() => ({
+    search: searchValue ?? '',
+    sorting: propSorting ?? [],
+    pageIndex: pageIndex ?? 0,
+    pageSize: pageSize ?? initialPageSize,
+  }), [initialPageSize, pageIndex, pageSize, propSorting, searchValue])
+  const tableStateKey = `table:${stateKey ?? title ?? 'default'}`
+  const sortableIds = useMemo(() => getSortableColumnIds(columns), [columns])
+  const validateBrowse = useMemo(() => (value: unknown) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+    const candidate = value as Partial<typeof initialBrowse>
+    if (typeof candidate.search !== 'string' || !Array.isArray(candidate.sorting) || !Number.isSafeInteger(candidate.pageIndex) || (candidate.pageIndex ?? -1) < 0 || !Number.isSafeInteger(candidate.pageSize) || (candidate.pageSize ?? 0) <= 0) return null
+    return { ...candidate, sorting: sanitizeTableSorting(candidate.sorting, sortableIds) } as typeof initialBrowse
+  }, [sortableIds])
+  const [browse, setBrowse, , browseRestored] = usePageSessionState(tableStateKey, initialBrowse, persistBrowsing, validateBrowse)
+  const restoreApplied = useRef('')
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
-  const [pagination, setPagination] = useState<PaginationState>({
-    pageIndex: 0,
-    pageSize: initialPageSize,
-  })
-  const activeSearchValue = searchValue ?? globalFilter
-  const activePagination = {
-    pageIndex: pageIndex ?? pagination.pageIndex,
-    pageSize: pageSize ?? pagination.pageSize,
+  const storedSorting = sanitizeTableSorting(browse.sorting, sortableIds)
+  const storedPageSize = pageSizeOptions?.includes(browse.pageSize) || (!pageSizeOptions && browse.pageSize <= 500) ? browse.pageSize : initialBrowse.pageSize
+  const storedPageIndex = pageCount && pageCount > 0 ? Math.min(browse.pageIndex, pageCount - 1) : browse.pageIndex
+  const sorting = propSorting ?? storedSorting
+  const activeSearchValue = searchValue ?? browse.search
+  const activePagination: PaginationState = {
+    pageIndex: pageIndex ?? storedPageIndex,
+    pageSize: pageSize ?? storedPageSize,
+  }
+
+  useEffect(() => {
+    if (!persistBrowsing || !browseRestored || restoreApplied.current === tableStateKey) return
+    restoreApplied.current = tableStateKey
+    if (searchValue !== undefined) onSearchChange?.(browse.search)
+    if (propSorting !== undefined) propOnSortingChange?.(storedSorting)
+    if (pageIndex !== undefined) onPageChange?.(storedPageIndex)
+    if (pageSize !== undefined) onPageSizeChange?.(storedPageSize)
+  }, [browse.search, browseRestored, onPageChange, onPageSizeChange, onSearchChange, pageIndex, pageSize, persistBrowsing, propOnSortingChange, propSorting, searchValue, storedPageIndex, storedPageSize, storedSorting, tableStateKey])
+
+  const setSorting = (updater: SortingState | ((old: SortingState) => SortingState)) => {
+    const next = typeof updater === 'function' ? updater(sorting) : updater
+    setBrowse((current) => ({ ...current, sorting: next }))
+    propOnSortingChange?.(updater)
   }
 
   const tableColumns = useMemo<Array<ColumnDef<TData>>>(() => {
@@ -151,15 +190,12 @@ export function DataTable<TData>({
     onSortingChange: setSorting,
     onGlobalFilterChange: (value) => {
       const nextValue = typeof value === 'function' ? value(activeSearchValue) : value
-      setGlobalFilter(String(nextValue))
-      if (onSearchChange) {
-        onSearchChange(String(nextValue))
-        return
-      }
+      setBrowse((current) => ({ ...current, search: String(nextValue), pageIndex: 0 }))
+      onSearchChange?.(String(nextValue))
     },
     onPaginationChange: (updater) => {
       const nextPagination = typeof updater === 'function' ? updater(activePagination) : updater
-      setPagination(nextPagination)
+      setBrowse((current) => ({ ...current, ...nextPagination }))
 
       if (nextPagination.pageIndex !== activePagination.pageIndex) {
         onPageChange?.(nextPagination.pageIndex)
@@ -176,6 +212,7 @@ export function DataTable<TData>({
     getPaginationRowModel: getPaginationRowModel(),
     manualFiltering: Boolean(onSearchChange),
     manualPagination,
+    manualSorting,
     pageCount,
     enableRowSelection,
     getRowId,
@@ -187,7 +224,7 @@ export function DataTable<TData>({
   return (
     <section>
       <div className="overflow-hidden rounded-xl border border-border bg-surface-raised">
-        {hasToolbar ? (
+        {toolbar ?? (hasToolbar ? (
           <div className="flex flex-col gap-3 border-b border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
             {title || description ? (
               <div className="min-w-0">
@@ -220,7 +257,7 @@ export function DataTable<TData>({
               {actions}
             </div>
           </div>
-        ) : null}
+        ) : null)}
 
         <Table>
           <TableHeader>

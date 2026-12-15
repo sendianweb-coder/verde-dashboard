@@ -1,6 +1,6 @@
 import type { ColumnDef, SortingState } from '@tanstack/react-table'
 import { Check, CheckCircle2, Eye, Filter, PackageCheck, Undo2, X } from 'lucide-react'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useApproveRequest, useCompleteRequest, usePickupRequest, useRejectRequest, useRequests } from '@/hooks/useRequests'
 import { getErrorMessage } from '@/lib/errors'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import type { InternalRequest, RequestStatus } from '@/types/request'
 
 const requestStatusFilters: Array<{ label: string; value: 'ALL' | RequestStatus }> = [
@@ -50,8 +51,8 @@ function getInitials(name: string) {
 
 export function StoreKeeperRequestsPage() {
   const navigate = useNavigate()
-  const [status, setStatus] = useState<'ALL' | RequestStatus>('ALL')
-  const [rejectCommentsByRequestId, setRejectCommentsByRequestId] = useState<Record<string, string>>({})
+  const [status, setStatus] = usePageSessionState<'ALL' | RequestStatus>('request-queue-filter', 'ALL')
+  const [rejectCommentsByRequestId, setRejectCommentsByRequestId] = usePageSessionState<Record<string, string>>('request-comments', {})
 
   const sortingState: SortingState = useMemo(() => [{ id: 'createdAt', desc: true }], [])
   const handleSortingChange = useCallback(() => {}, [])
@@ -98,12 +99,13 @@ export function StoreKeeperRequestsPage() {
         id: request.id,
         payload: { comment: trimmedComment },
       })
+      setRejectCommentsByRequestId((current) => Object.fromEntries(Object.entries(current).filter(([id]) => id !== request.id)))
       toast.success('Request rejected')
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'reject' }))
       throw error
     }
-  }, [rejectRequestMutation])
+  }, [rejectRequestMutation, setRejectCommentsByRequestId])
 
   const handlePickup = useCallback(async (request: InternalRequest) => {
     try {
@@ -326,6 +328,7 @@ export function StoreKeeperRequestsPage() {
       navigate,
       pickupRequestMutation.isPending,
       rejectCommentsByRequestId,
+      setRejectCommentsByRequestId,
       rejectRequestMutation.isPending,
     ],
   )

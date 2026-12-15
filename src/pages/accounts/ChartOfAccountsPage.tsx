@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useAccountTree, useCreateAccount, useDeleteAccount, useUpdateAccount } from '@/hooks/useAccounts'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { getErrorMessage } from '@/lib/errors'
 import type { AccountTreeNode, AccountType } from '@/types/accounts'
 import { AccountsQueryState } from './components/AccountsQueryState'
@@ -16,22 +17,42 @@ import { ConfirmDialog } from './components/ConfirmDialog'
 import { useAccountsAccess } from './useAccountsAccess'
 
 const accountTypes: AccountType[] = ['ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE']
+const EMPTY_ACCOUNT_FORM = { code: '', name: '', type: 'ASSET' as AccountType, parentId: '' }
+const EMPTY_ACCOUNT_EDIT = { accountId: '', name: '', status: 'ACTIVE' as 'ACTIVE' | 'INACTIVE', baseline: null as { name: string; status: 'ACTIVE' | 'INACTIVE' } | null }
+const validateChartBrowse = (value: unknown) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as { search?: unknown; expanded?: unknown }
+  return typeof candidate.search === 'string' && candidate.expanded && typeof candidate.expanded === 'object' && !Array.isArray(candidate.expanded) && Object.values(candidate.expanded).every((item) => typeof item === 'boolean') ? candidate as { search: string; expanded: Record<string, boolean> } : null
+}
+const validateAccountForm = (value: unknown) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as typeof EMPTY_ACCOUNT_FORM
+  return typeof candidate.code === 'string' && typeof candidate.name === 'string' && accountTypes.includes(candidate.type) && typeof candidate.parentId === 'string' ? candidate : null
+}
+const validateAccountEdit = (value: unknown) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as typeof EMPTY_ACCOUNT_EDIT
+  const validBaseline = candidate.baseline === null || Boolean(candidate.baseline && typeof candidate.baseline.name === 'string' && ['ACTIVE', 'INACTIVE'].includes(candidate.baseline.status))
+  return typeof candidate.accountId === 'string' && typeof candidate.name === 'string' && (candidate.status === 'ACTIVE' || candidate.status === 'INACTIVE') && validBaseline ? candidate : null
+}
 
 export function AccountsChartOfAccountsPage() {
   const { canManage } = useAccountsAccess()
   const tree = useAccountTree()
-  const [search, setSearch] = useState('')
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
-  const [addOpen, setAddOpen] = useState(false)
-  const [editing, setEditing] = useState<AccountTreeNode | null>(null)
+  const [browse, setBrowse] = usePageSessionState('accounts-chart-browse', { search: '', expanded: {} as Record<string, boolean> }, true, validateChartBrowse)
+  const { search, expanded } = browse
+  const setSearch = (search: string) => setBrowse((current) => ({ ...current, search }))
+  const setExpanded = (update: Record<string, boolean> | ((current: Record<string, boolean>) => Record<string, boolean>)) => setBrowse((current) => ({ ...current, expanded: typeof update === 'function' ? update(current.expanded) : update }))
+  const [form, setForm, clearForm, formRestored] = usePageSessionState('accounts-chart-create-draft', EMPTY_ACCOUNT_FORM, true, validateAccountForm)
+  const [editForm, setEditForm, clearEditForm] = usePageSessionState('accounts-chart-edit-draft', EMPTY_ACCOUNT_EDIT, true, validateAccountEdit)
+  const [addOpen, setAddOpen] = useState(formRestored && Boolean(form.code || form.name || form.parentId || form.type !== 'ASSET'))
   const [deleting, setDeleting] = useState<AccountTreeNode | null>(null)
+  const editing = useMemo(() => flatten(tree.data ?? []).find((account) => account.id === editForm.accountId) ?? null, [editForm.accountId, tree.data])
+  const editConflict = Boolean(editForm.accountId && (!editing || !editForm.baseline || editing.name !== editForm.baseline.name || editing.status !== editForm.baseline.status))
 
   const createAccount = useCreateAccount()
   const updateAccount = useUpdateAccount()
   const deleteAccount = useDeleteAccount()
-
-  const [form, setForm] = useState({ code: '', name: '', type: 'ASSET' as AccountType, parentId: '' })
-  const [editForm, setEditForm] = useState({ name: '', status: 'ACTIVE' as 'ACTIVE' | 'INACTIVE' })
 
   const filtered = useMemo(() => {
     if (!tree.data) return []
@@ -58,18 +79,24 @@ export function AccountsChartOfAccountsPage() {
       })
       toast.success('Account created')
       setAddOpen(false)
-      setForm({ code: '', name: '', type: 'ASSET', parentId: '' })
+      clearForm()
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'create' }))
     }
   }
 
   const submitEdit = async () => {
-    if (!editing) return
+    if (!editing || !editForm.baseline) return
     try {
-      await updateAccount.mutateAsync({ id: editing.id, payload: { name: editForm.name.trim(), status: editForm.status } })
+      const refreshed = await tree.refetch()
+      const latestAccount = flatten(refreshed.data ?? []).find((account) => account.id === editForm.accountId)
+      if (refreshed.isError || !latestAccount || latestAccount.name !== editForm.baseline.name || latestAccount.status !== editForm.baseline.status) {
+        toast.error('This account changed while you were editing. Your draft is retained; cancel to discard it.')
+        return
+      }
+      await updateAccount.mutateAsync({ id: latestAccount.id, payload: { name: editForm.name.trim(), status: editForm.status } })
       toast.success('Account updated')
-      setEditing(null)
+      clearEditForm()
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'update' }))
     }
@@ -132,10 +159,7 @@ export function AccountsChartOfAccountsPage() {
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={() => {
-                    setEditing(node)
-                    setEditForm({ name: node.name, status: node.status })
-                  }}
+                  onClick={() => setEditForm({ accountId: node.id, name: node.name, status: node.status, baseline: { name: node.name, status: node.status } })}
                 >
                   Edit
                 </Button>
@@ -212,7 +236,7 @@ export function AccountsChartOfAccountsPage() {
         </div>
       ) : null}
 
-      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+      <Dialog open={addOpen} onOpenChange={(open) => { setAddOpen(open); if (!open) clearForm() }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Add account</DialogTitle>
@@ -268,13 +292,14 @@ export function AccountsChartOfAccountsPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={Boolean(editing)} onOpenChange={(open) => !open && setEditing(null)}>
+      <Dialog open={Boolean(editForm.accountId)} onOpenChange={(open) => !open && clearEditForm()}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Edit {editing?.name}</DialogTitle>
             <DialogDescription>Account codes and types are immutable after creation.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
+            {editConflict ? <p role="alert" className="rounded-lg border border-warning bg-pending-bg px-3 py-2 text-sm text-pending-text">This account changed or is no longer available. Your edit is retained but cannot be saved over the current record. Cancel to discard it.</p> : null}
             <label className="grid gap-1 text-sm">
               <span className="font-medium text-text-primary">Name</span>
               <Input value={editForm.name} onChange={(event) => setEditForm({ ...editForm, name: event.target.value })} />
@@ -292,10 +317,10 @@ export function AccountsChartOfAccountsPage() {
             </label>
           </div>
           <DialogFooter>
-            <Button type="button" variant="secondary" onClick={() => setEditing(null)} disabled={updateAccount.isPending}>
+            <Button type="button" variant="secondary" onClick={clearEditForm} disabled={updateAccount.isPending}>
               Cancel
             </Button>
-            <Button type="button" onClick={() => void submitEdit()} disabled={updateAccount.isPending || !editForm.name.trim()}>
+            <Button type="button" onClick={() => void submitEdit()} disabled={updateAccount.isPending || editConflict || !editForm.name.trim()}>
               {updateAccount.isPending ? 'Saving…' : 'Save changes'}
             </Button>
           </DialogFooter>

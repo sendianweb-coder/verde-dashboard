@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FormProvider, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { NavLink, Navigate, useBeforeUnload, useBlocker, useNavigate, useParams } from 'react-router-dom'
@@ -7,6 +7,7 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { Button } from '@/components/ui/button'
 import { useAdminSettings, useUpdateSettings } from '@/hooks/useSettings'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { getErrorMessage } from '@/lib/errors'
 import { cleanSecretPatch, settingsFormSchema, settingsImpactText } from '@/lib/settingsForm'
 import { cn } from '@/lib/utils'
@@ -16,7 +17,27 @@ import { ConnectionFields } from './ConnectionFields'
 import { SettingsHistoryPage } from './SettingsHistoryPage'
 
 const sections = [{ id: 'general', label: 'General' }, { id: 'accounting', label: 'Accounting' }, { id: 'connections', label: 'Connections' }, { id: 'access', label: 'Access & diagnostics' }, { id: 'history', label: 'Change history' }] as const
+type StoredSettingsDraft = { baselineVersion: number; values: Record<string, unknown> }
+const safeSettingsValues = (section: SettingsSection, value: SettingsData[SettingsSection]): Record<string, unknown> => {
+  const values = value as unknown as Record<string, unknown>
+  if (section === 'connections') return { productSync: values.productSync }
+  if (section === 'access') return { sessionSeconds: values.sessionSeconds }
+  return values
+}
+const validateSettingsDraft = (value: unknown, section: SettingsSection): StoredSettingsDraft | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as StoredSettingsDraft
+  if (!Number.isSafeInteger(candidate.baselineVersion) || candidate.baselineVersion < 0 || !candidate.values || typeof candidate.values !== 'object' || Array.isArray(candidate.values)) return null
+  const allowed: Record<SettingsSection, string[]> = { general: ['appName', 'liveUpdates', 'inventoryAutosave', 'inventoryWorkbookColumns'], accounting: ['enabled', 'autoInvoice', 'strictPosting', 'defaultCurrency', 'defaultTaxRate', 'paymentTermsDays', 'timezone'], connections: ['productSync'], access: ['sessionSeconds'] }
+  return Object.keys(candidate.values).every((key) => allowed[section].includes(key)) ? candidate : null
+}
 function SettingsEditor({ initial, latest, section, reload }: { initial: AdminSettings; latest: AdminSettings; section: SettingsSection; reload: () => Promise<AdminSettings | undefined> }) {
+  const initialDraft = useMemo(() => ({ baselineVersion: initial.version, values: safeSettingsValues(section, initial[section]) }), [initial, section])
+  const validateDraft = useCallback((value: unknown) => {
+    const draft = validateSettingsDraft(value, section)
+    return draft && settingsFormSchema.safeParse({ ...initial, [section]: { ...initial[section], ...draft.values } }).success ? draft : null
+  }, [initial, section])
+  const [storedDraft, setStoredDraft, clearStoredDraft, storedDraftRestored] = usePageSessionState<StoredSettingsDraft>(`settings-draft:${section}`, initialDraft, true, validateDraft)
   const [baseline, setBaseline] = useState(initial)
   const form = useForm<SettingsData>({ defaultValues: initial, resolver: zodResolver(settingsFormSchema) })
   const mutation = useUpdateSettings()
@@ -25,11 +46,48 @@ function SettingsEditor({ initial, latest, section, reload }: { initial: AdminSe
   const [pending, setPending] = useState<SettingsData | null>(null)
   const [saveError, setSaveError] = useState('')
   const [saveNotice, setSaveNotice] = useState('')
+  const hydrated = useRef(false)
+  const resetting = useRef(false)
   const dirty = form.formState.isDirty || Object.keys(cleanSecretPatch(secrets)).length > 0
   const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname)
   useBeforeUnload(useCallback((event) => { if (dirty) { event.preventDefault(); event.returnValue = '' } }, [dirty]))
-  const reset = (saved: AdminSettings) => { form.reset(saved); setBaseline(saved); setSecrets({}); setProofs({}); setSaveError('') }
+  useEffect(() => {
+    if (hydrated.current) return
+    if (storedDraftRestored) {
+      const current = safeSettingsValues(section, initial[section])
+      if (JSON.stringify(storedDraft.values) !== JSON.stringify(current)) {
+        setBaseline({ ...initial, version: storedDraft.baselineVersion })
+        form.reset({ ...initial, [section]: { ...initial[section], ...storedDraft.values } } as AdminSettings, { keepDefaultValues: true })
+      } else clearStoredDraft()
+    }
+    hydrated.current = true
+  }, [clearStoredDraft, form, initial, section, storedDraft, storedDraftRestored])
+  useEffect(() => {
+    const subscription = form.watch((values) => {
+      if (!hydrated.current || resetting.current) return
+      const current = safeSettingsValues(section, (values[section] ?? baseline[section]) as SettingsData[SettingsSection])
+      const original = safeSettingsValues(section, baseline[section])
+      if (JSON.stringify(current) === JSON.stringify(original)) clearStoredDraft()
+      else setStoredDraft({ baselineVersion: baseline.version, values: current })
+    })
+    return () => subscription.unsubscribe()
+  }, [baseline, clearStoredDraft, form, section, setStoredDraft])
+  const reset = (saved: AdminSettings) => {
+    resetting.current = true
+    form.reset(saved)
+    setBaseline(saved)
+    setSecrets({})
+    setProofs({})
+    setSaveError('')
+    clearStoredDraft()
+    queueMicrotask(() => { resetting.current = false })
+  }
   const save = async (values: SettingsData, acknowledged: boolean) => {
+    if (latest.version !== baseline.version) {
+      const message = 'Settings changed elsewhere. Your retained edits are based on an older version; reload saved values before saving.'
+      setSaveError(message)
+      throw new Error(message)
+    }
     setSaveError(''); setSaveNotice('')
     try {
       const saved = await mutation.mutateAsync({ section, payload: { version: baseline.version, values: values[section], ...(section === 'connections' ? { secrets: cleanSecretPatch(secrets), testProofs: proofs } : {}), acknowledgeImpact: acknowledged } })
@@ -42,6 +100,7 @@ function SettingsEditor({ initial, latest, section, reload }: { initial: AdminSe
     }
   }
   const submit = (values: SettingsData) => {
+    if (latest.version !== baseline.version) { setSaveError('Settings changed elsewhere. Reload saved values before saving; your draft remains here.'); return }
     if (settingsImpactText(baseline, values, section, cleanSecretPatch(secrets)).length) setPending(values)
     else void save(values, false).catch(() => undefined)
   }
@@ -51,9 +110,9 @@ function SettingsEditor({ initial, latest, section, reload }: { initial: AdminSe
     <fieldset disabled={mutation.isPending} className="min-w-0 space-y-6">{section === 'general' ? <GeneralFields /> : null}{section === 'accounting' ? <AccountingFields ledgerCurrency={baseline.ledgerCurrency} /> : null}{section === 'access' ? <AccessFields /> : null}{section === 'connections' ? <ConnectionFields baseline={baseline} secrets={secrets} onSecrets={setSecrets} onProofs={setProofs} /> : null}</fieldset>
     {saveError ? <div role="alert" className="rounded-lg border border-destructive/30 p-3 text-sm"><p>{saveError}</p><Button type="button" variant="secondary" className="mt-2" onClick={() => { void reload().then((saved) => { if (saved) reset(saved) }).catch((error) => setSaveError(getErrorMessage(error))) }}>Reload saved values</Button></div> : null}
     <p role="status" className="text-sm text-text-secondary">{saveNotice || (dirty ? 'Unsaved changes' : 'No unsaved changes')}</p>
-    <div className="flex flex-wrap justify-end gap-3 border-t border-border pt-4"><Button type="button" variant="secondary" disabled={mutation.isPending} onClick={() => { reset(latest); setSaveNotice('Changes discarded') }}>Discard changes</Button><Button type="submit" disabled={mutation.isPending}>{mutation.isPending ? 'Saving…' : 'Save changes'}</Button></div>
+    <div className="flex flex-wrap justify-end gap-3 border-t border-border pt-4"><Button type="button" variant="secondary" disabled={mutation.isPending} onClick={() => { reset(latest); setSaveNotice('Changes discarded') }}>Discard changes</Button><Button type="submit" disabled={mutation.isPending || latest.version !== baseline.version}>{mutation.isPending ? 'Saving…' : 'Save changes'}</Button></div>
     <ConfirmDialog open={pending !== null} onOpenChange={(open) => { if (!open) setPending(null) }} title="Review settings changes" description={<ul className="list-disc space-y-2 ps-4">{pending ? settingsImpactText(baseline, pending, section, cleanSecretPatch(secrets)).map((item) => <li key={item}>{item}</li>) : null}</ul>} confirmLabel="Save confirmed changes" variant="warning" isLoading={mutation.isPending} onConfirm={async () => { if (pending) await save(pending, true) }} />
-    <ConfirmDialog open={blocker.state === 'blocked'} onOpenChange={(open) => { if (!open && blocker.state === 'blocked') blocker.reset() }} title="Discard unsaved changes?" description="Your changes have not been saved. Stay on this page to keep editing, or discard them and leave." confirmLabel="Discard changes and leave" variant="warning" onConfirm={() => { if (blocker.state === 'blocked') blocker.proceed() }} />
+    <ConfirmDialog open={blocker.state === 'blocked'} onOpenChange={(open) => { if (!open && blocker.state === 'blocked') blocker.reset() }} title="Discard unsaved changes?" description="Your changes have not been saved. Stay on this page to keep editing, or discard them and leave." confirmLabel="Discard changes and leave" variant="warning" onConfirm={() => { if (blocker.state === 'blocked') { clearStoredDraft(); blocker.proceed() } }} />
   </form></FormProvider>
 }
 export function SettingsPage() {

@@ -45,16 +45,24 @@ import {
   buildDirtyChanges,
   buildDraftBody,
   buildInventoryGridSession,
+  createInventoryGridDraftRow,
   createInventoryGridHistory,
   getSessionRowId,
   reconcileSaveResponse,
   recordInventoryGridEdit,
   redoInventoryGridEdit,
+  restoreInventoryGridDraft,
+  reapplyStaleInventoryChanges,
+  serializeInventoryGridDraft,
   undoInventoryGridEdit,
   validateInventoryField,
+  validateInventoryGridStoredDraft,
   type InventoryGridHistory,
   type InventoryGridRow,
   type InventoryGridSession,
+  type InventoryGridStoredDraft,
+  type InventoryGridStoredChange,
+  type InventoryGridStoredProductDraft,
 } from '@/lib/inventoryGrid/gridAdapter'
 import {
   applyGalleryResponseToRow,
@@ -77,6 +85,7 @@ import type { GalleryMutationResponse, GalleryMutationPayload } from '@/types/in
 import { getWorkbookRefreshMode } from '@/lib/inventoryGrid/refreshPolicy'
 import { hasAdminPowers } from '@/lib/roles'
 import { cn } from '@/lib/utils'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { useAuthStore } from '@/store/authStore'
 import type { CreateInventoryGridProductBody, InventoryWorkbookChangesResponse, InventoryWorkbookWritableField } from '@/types/inventoryWorkbook'
 import type { InventoryWorkbookOptionalColumnKey } from '@/types/settings'
@@ -106,11 +115,21 @@ type StagedDraftImage = { uploadId: string; attachmentId: number; imageUrl: stri
 type DraftState = 'editing' | 'creating' | 'created' | 'failed'
 type InventoryColumnLayoutState = { key: string; layout: InventoryColumnLayout; storageAvailable: boolean }
 
+const EMPTY_INVENTORY_GRID_DRAFT: InventoryGridStoredDraft = { activeSheetId: '', changes: [], staleChanges: [], newProducts: [] }
+const validateCategoryDraft = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) && typeof (value as { name?: unknown }).name === 'string' && typeof (value as { description?: unknown }).description === 'string' ? value as { name: string; description: string } : null
+type OptionalColumnDraft = { started: boolean; values: InventoryWorkbookOptionalColumnKey[] }
+const EMPTY_OPTIONAL_COLUMN_DRAFT: OptionalColumnDraft = { started: false, values: [] }
+const validateOptionalColumnDraft = (value: unknown): OptionalColumnDraft | null => value && typeof value === 'object' && !Array.isArray(value) && typeof (value as { started?: unknown }).started === 'boolean' && Array.isArray((value as { values?: unknown }).values) && (value as { values: unknown[] }).values.every((key) => typeof key === 'string' && OPTIONAL_COLUMNS.some((column) => column.key === key)) ? value as OptionalColumnDraft : null
+
 const getFieldFromEvent = (event: CellEditRequestEvent<InventoryGridRow>) => event.colDef.field as InventoryWorkbookWritableField | undefined
 
 export function InventoryGridPage() {
   const role = useAuthStore((state) => state.role)
   const actorId = useAuthStore((state) => state.user?.id)
+  const [storedGridDraft, setStoredGridDraft, clearStoredGridDraft, gridDraftRestored] = usePageSessionState<InventoryGridStoredDraft>('inventory-grid-draft', EMPTY_INVENTORY_GRID_DRAFT, true, validateInventoryGridStoredDraft)
+  const [staleGridChanges, setStaleGridChanges] = useState<InventoryGridStoredChange[]>([])
+  const [orphanedGridDrafts, setOrphanedGridDrafts] = useState<InventoryGridStoredProductDraft[]>([])
+  const [restoredGridWork, setRestoredGridWork] = useState(false)
   const runtime = useRuntimeSettings()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -126,6 +145,7 @@ export function InventoryGridPage() {
   const updateSettingsMutation = useUpdateSettings()
   const gridApiRef = useRef<GridApi<InventoryGridRow> | null>(null)
   const sessionSourceRef = useRef<object | null>(null)
+  const restoredGridDraftRef = useRef(false)
   const sessionGenerationRef = useRef(0)
   const roleRef = useRef(role)
   const actorRef = useRef(actorId)
@@ -194,13 +214,20 @@ export function InventoryGridPage() {
   const [refreshError, setRefreshError] = useState<string | null>(null)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [fullscreenError, setFullscreenError] = useState<string | null>(null)
-  const [columnPickerOpen, setColumnPickerOpen] = useState(false)
+  const [columnDraft, setColumnDraft, clearColumnDraft, columnDraftRestored] = usePageSessionState<OptionalColumnDraft>('inventory-grid-shared-columns-draft', EMPTY_OPTIONAL_COLUMN_DRAFT, true, validateOptionalColumnDraft)
+  const selectedColumns = columnDraft.values
+  const [columnPickerOpen, setColumnPickerOpen] = useState(columnDraftRestored && columnDraft.started)
   const [manageColumnsOpen, setManageColumnsOpen] = useState(false)
   const [columnLayoutState, setColumnLayoutState] = useState<InventoryColumnLayoutState | null>(null)
-  const [selectedColumns, setSelectedColumns] = useState<InventoryWorkbookOptionalColumnKey[]>([])
-  const [categoryDialogOpen, setCategoryDialogOpen] = useState(false)
-  const [categoryName, setCategoryName] = useState('')
-  const [categoryDescription, setCategoryDescription] = useState('')
+  const [categoryDraft, setCategoryDraft, clearCategoryDraft, categoryDraftRestored] = usePageSessionState('inventory-grid-category-draft', { name: '', description: '' }, true, validateCategoryDraft)
+  const [categoryDialogOpen, setCategoryDialogOpen] = useState(categoryDraftRestored && Boolean(categoryDraft.name || categoryDraft.description))
+  const categoryName = categoryDraft.name
+  const categoryDescription = categoryDraft.description
+  const setCategoryName = (name: string) => setCategoryDraft((current) => ({ ...current, name }))
+  const setCategoryDescription = (description: string) => setCategoryDraft((current) => ({ ...current, description }))
+  const closeCategoryDialog = (open: boolean) => { setCategoryDialogOpen(open); if (!open) clearCategoryDraft() }
+  const closeColumnPicker = (open: boolean) => { setColumnPickerOpen(open); if (!open) clearColumnDraft() }
+  const setSelectedColumns = (update: (current: InventoryWorkbookOptionalColumnKey[]) => InventoryWorkbookOptionalColumnKey[]) => setColumnDraft((current) => ({ started: true, values: update(current.values) }))
   const [archiveTarget, setArchiveTarget] = useState<InventoryGridRow | null>(null)
   const [isSaving, setIsSaving] = useState(false)
   const [needsRefresh, setNeedsRefresh] = useState(false)
@@ -215,21 +242,30 @@ export function InventoryGridPage() {
     if (sessionGenerationRef.current !== generation || useAuthStore.getState().role !== sessionRole || actorRef.current !== useAuthStore.getState().user?.id) throw new Error('The inventory session changed. Reload the current session before continuing.')
   }, [])
 
-  const initializeSession = useCallback((source: InventoryWorkbookResponseLike) => {
+  const initializeSession = useCallback((source: InventoryWorkbookResponseLike, restoreSavedDraft = true) => {
     sessionGenerationRef.current += 1
     const next = buildInventoryGridSession(source, roleRef.current)
+    const restored = restoreSavedDraft && !restoredGridDraftRef.current && gridDraftRestored
+      ? restoreInventoryGridDraft(next, storedGridDraft)
+      : null
+    const nextRows = restored?.rows ?? next.rows
     setSession(next)
-    setRows(next.rows)
-    setActiveSheetId((current) => next.sheets.some((sheet) => sheet.sheetId === current) ? current : next.sheets[0]?.sheetId ?? '')
+    setRows(nextRows)
+    setActiveSheetId(restored?.activeSheetId ?? (next.sheets.some((sheet) => sheet.sheetId === activeSheetId) ? activeSheetId : next.sheets[0]?.sheetId ?? ''))
     setSelectedRowId(null)
-    setDraftStates(new Map())
+    setDraftStates(new Map(nextRows.filter((row) => row.kind === 'draft').map((row) => [row.id, 'editing'])))
+    draftCounterRef.current = Math.max(0, ...nextRows.filter((row) => row.kind === 'draft').map((row) => (row.draftOrder ?? -1) + 1))
     setDraftFocusId(null)
     setValidationErrors(new Map())
+    setStaleGridChanges(restored?.staleChanges ?? [])
+    setOrphanedGridDrafts(restored?.orphanedDrafts ?? [])
+    setRestoredGridWork(Boolean(restored && (storedGridDraft.changes.length || storedGridDraft.staleChanges.length || storedGridDraft.newProducts.length)))
+    if (restoreSavedDraft) restoredGridDraftRef.current = true
     historyRef.current = createInventoryGridHistory()
-    setConflict(false)
+    setConflict(Boolean(restored?.staleChanges.length))
     setSaveResult(null)
     sessionSourceRef.current = source
-  }, [setRows, setSession, setValidationErrors])
+  }, [activeSheetId, gridDraftRestored, setRows, setSession, setValidationErrors, storedGridDraft])
 
   const revokePending = useCallback((items: readonly PendingGalleryFile[]) => {
     for (const item of items) URL.revokeObjectURL(item.previewUrl)
@@ -257,6 +293,10 @@ export function InventoryGridPage() {
       sessionSourceRef.current = null
       clearGalleryWork()
       historyRef.current = createInventoryGridHistory()
+      restoredGridDraftRef.current = false
+      setStaleGridChanges([])
+      setOrphanedGridDrafts([])
+      setRestoredGridWork(false)
       setValidationErrors(new Map())
       setGallerySelection(null)
       setArchiveTarget(null)
@@ -314,6 +354,12 @@ export function InventoryGridPage() {
   const activeRows = useMemo(() => rows.filter((row) => row.sheetId === activeSheet?.sheetId), [activeSheet?.sheetId, rows])
   const dirtyChanges = useMemo(() => session ? buildDirtyChanges(rows, session) : [], [rows, session])
   const unresolvedDrafts = useMemo(() => rows.filter((row) => row.kind === 'draft' && draftStates.get(row.id) !== 'created'), [draftStates, rows])
+
+  useEffect(() => {
+    if (!session || !actorId) return
+    const next = serializeInventoryGridDraft(rows, session, activeSheetId, staleGridChanges, orphanedGridDrafts)
+    if (JSON.stringify(next) !== JSON.stringify(storedGridDraft)) setStoredGridDraft(next)
+  }, [activeSheetId, actorId, orphanedGridDrafts, rows, session, setStoredGridDraft, staleGridChanges, storedGridDraft])
   const activePinnedDraftIds = useMemo(() => new Set(unresolvedDrafts.filter((row) => row.sheetId === activeSheet?.sheetId).map((row) => row.id)), [activeSheet?.sheetId, unresolvedDrafts])
   const hasStagedImages = useMemo(
     () =>
@@ -321,8 +367,12 @@ export function InventoryGridPage() {
       [...stagedGallery.values()].some((items) => items.length > 0),
     [pendingGallery, stagedGallery],
   )
-  const hasPendingChanges = dirtyChanges.length > 0 || unresolvedDrafts.length > 0 || hasStagedImages || validationErrors.size > 0
+  const hasPendingChanges = dirtyChanges.length > 0 || unresolvedDrafts.length > 0 || hasStagedImages || validationErrors.size > 0 || staleGridChanges.length > 0 || orphanedGridDrafts.length > 0
   const hasLocalWork = hasPendingChanges || galleryBusyRows.size > 0 || isEditing || Boolean(gallerySelection) || Boolean(archiveTarget) || categoryDialogOpen || columnPickerOpen
+
+  useEffect(() => {
+    if (restoredGridWork && dirtyChanges.length === 0 && unresolvedDrafts.length === 0 && staleGridChanges.length === 0 && orphanedGridDrafts.length === 0) setRestoredGridWork(false)
+  }, [dirtyChanges.length, orphanedGridDrafts.length, restoredGridWork, staleGridChanges.length, unresolvedDrafts.length])
   const dirtyCellCount = dirtyChanges.reduce((total, change) => total + Object.keys(change.fields).length, 0)
   const workbookNeedsRefresh = needsRefresh || query.isStale
   const refreshMode = getWorkbookRefreshMode(hasLocalWork, workbookNeedsRefresh)
@@ -379,18 +429,24 @@ export function InventoryGridPage() {
     if (!activeSheet || busyRef.current || hasLocalWork && conflict) return
     const draftOrder = draftCounterRef.current++
     const id = `draft:${activeSheet.sheetId}:${Date.now()}:${draftOrder}`
-    const rowIndex = Math.max(activeSheet.firstDataRowIndex, ...rows.filter((row) => row.sheetId === activeSheet.sheetId).map((row) => row.rowIndex + 1))
-    const draft: InventoryGridRow = { id, kind: 'draft', sheetId: activeSheet.sheetId, sheetName: activeSheet.categoryName, categoryId: activeSheet.categoryId, rowIndex, displayRowNumber: rowIndex + 1, draftOrder }
-    for (const column of activeSheet.columns) {
-      if (column.key === 'updatedAt') continue
-      draft[column.key] = column.key === 'price' || column.key === 'totalQuantity' ? 0 : column.key === 'published' ? true : column.key === 'featured' ? false : null
-    }
+    const draft = createInventoryGridDraftRow(activeSheet, rows, id, draftOrder)
     updateRows((current) => [...current, draft])
     setDraftStates((current) => new Map(current).set(id, 'editing'))
     setDraftFocusId(id)
     setActiveSheetId(activeSheet.sheetId)
     setSaveError(null)
   }, [activeSheet, conflict, hasLocalWork, rows, updateRows])
+
+  const reapplyRetainedChanges = useCallback(() => {
+    const currentSession = sessionRef.current
+    if (!currentSession || staleGridChanges.length === 0) return
+    const result = reapplyStaleInventoryChanges(rowsRef.current, currentSession, staleGridChanges)
+    setRows(result.rows)
+    setStaleGridChanges(result.remaining)
+    setConflict(result.remaining.length > 0)
+    setRestoredGridWork(true)
+    setSaveError(result.remaining.length ? 'Some retained edits target rows or fields that are no longer available.' : null)
+  }, [setRows, staleGridChanges])
 
   const getGalleryItems = useCallback((row: InventoryGridRow): GalleryViewImage[] => {
     if (row.kind === 'draft') {
@@ -746,8 +802,12 @@ export function InventoryGridPage() {
     assertCurrentSession(generation, role)
     assertReloadSafe()
     clearGalleryWork()
+    clearStoredGridDraft()
+    setStaleGridChanges([])
+    setOrphanedGridDrafts([])
+    setRestoredGridWork(false)
     queryClient.setQueryData(inventoryWorkbookQueryKeys.workbook(role), latest)
-    initializeSession(latest)
+    initializeSession(latest, false)
     setNeedsRefresh(false)
     setRefreshError(null)
     setGallerySelection(null)
@@ -756,10 +816,14 @@ export function InventoryGridPage() {
     setColumnPickerOpen(false)
     setManageColumnsOpen(false)
     setIsEditing(false)
-  }, [assertCurrentSession, clearGalleryWork, initializeSession, queryClient, role])
+  }, [assertCurrentSession, clearGalleryWork, clearStoredGridDraft, initializeSession, queryClient, role])
 
   const handleSave = useCallback(async () => {
     if (busyRef.current) return
+    if (staleGridChanges.length || orphanedGridDrafts.length) {
+      setSaveError('Review retained work based on unavailable or changed inventory before saving. Reapply safe edits or discard and reload.')
+      return
+    }
     const generation = sessionGenerationRef.current
     const sessionRole = roleRef.current
     gridApiRef.current?.stopEditing()
@@ -793,17 +857,17 @@ export function InventoryGridPage() {
       committingEditorRef.current = false
       setBusy(false)
     }
-  }, [assertCurrentSession, reloadCleanSession, saveDelta, saveDrafts, setBusy])
+  }, [assertCurrentSession, orphanedGridDrafts.length, reloadCleanSession, saveDelta, saveDrafts, setBusy, staleGridChanges.length])
 
   useEffect(() => {
-    if (!autosaveEnabled || isSaving || isEditing || dirtyChanges.length === 0 || hasStagedImages || conflict || gallerySelection || validationErrors.size > 0) return
+    if (!autosaveEnabled || restoredGridWork || isSaving || isEditing || dirtyChanges.length === 0 || hasStagedImages || conflict || gallerySelection || validationErrors.size > 0) return
     const timer = window.setTimeout(() => {
       if (busyRef.current || validationErrorsRef.current.size > 0) return
       setBusy(true)
       void saveDelta('autosave').catch((error) => setSaveError(getErrorMessage(error, { context: 'update' }))).finally(() => setBusy(false))
     }, AUTOSAVE_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-  }, [autosaveEnabled, conflict, dirtyChanges.length, gallerySelection, hasStagedImages, isEditing, isSaving, saveDelta, setBusy, validationErrors.size])
+  }, [autosaveEnabled, conflict, dirtyChanges.length, gallerySelection, hasStagedImages, isEditing, isSaving, restoredGridWork, saveDelta, setBusy, validationErrors.size])
 
   const handleArchive = useCallback(async () => {
     const target = rowsRef.current.find((row) => row.id === archiveTarget?.id)
@@ -879,15 +943,16 @@ export function InventoryGridPage() {
     }
   }, [runtime.data?.version])
 
-  const openSharedColumns = () => { setSelectedColumns(runtime.data?.general.inventoryWorkbookColumns ?? []); setColumnPickerOpen(true) }
+  const openSharedColumns = () => { if (!columnDraft.started) setColumnDraft({ started: true, values: runtime.data?.general.inventoryWorkbookColumns ?? [] }); setColumnPickerOpen(true) }
   const saveColumns = async () => {
     if (!runtime.data || busyRef.current) return
     const generation = sessionGenerationRef.current
     const sessionRole = roleRef.current
     try {
-      await updateSettingsMutation.mutateAsync({ section: 'general', payload: { version: runtime.data.version, values: { ...runtime.data.general, inventoryWorkbookColumns: selectedColumns }, acknowledgeImpact: false } })
+      await updateSettingsMutation.mutateAsync({ section: 'general', payload: { version: runtime.data.version, values: { inventoryWorkbookColumns: selectedColumns }, acknowledgeImpact: false } })
       assertCurrentSession(generation, sessionRole)
       setColumnPickerOpen(false)
+      clearColumnDraft()
       setNeedsRefresh(true)
       toast.success('Workbook columns saved for all users.')
     } catch (error) { toast.error(getErrorMessage(error, { context: 'update' })) }
@@ -901,7 +966,7 @@ export function InventoryGridPage() {
     try {
       await createCategoryMutation.mutateAsync({ name: categoryName.trim(), ...(categoryDescription.trim() ? { description: categoryDescription.trim() } : {}) })
       assertCurrentSession(generation, sessionRole)
-      setCategoryDialogOpen(false); setCategoryName(''); setCategoryDescription(''); await reloadCleanSession()
+      setCategoryDialogOpen(false); clearCategoryDraft(); await reloadCleanSession()
     } catch (error) { setSaveError(getErrorMessage(error, { context: 'create' })) }
     finally { setBusy(false) }
   }
@@ -989,6 +1054,8 @@ export function InventoryGridPage() {
     </div>} />
 
     {workbookNeedsRefresh ? <div className="rounded-lg border border-warning/50 bg-pending-bg px-4 py-3 text-sm" role="status">{hasLocalWork ? 'New inventory data is available. Your edits, staged images, and drafts are retained.' : 'Inventory data may have changed elsewhere. Refresh to load the latest workbook.'}</div> : null}
+    {staleGridChanges.length || orphanedGridDrafts.length ? <div className="space-y-3 rounded-lg border border-warning/50 bg-pending-bg px-4 py-3 text-sm" role="alert"><p>Some restored inventory work is based on an older workbook or a category that no longer exists. It was not silently applied. Review the retained values below; saving is paused until you reapply available edits or discard and reload.</p><details><summary className="cursor-pointer font-medium">Review retained work</summary><ul className="mt-2 space-y-1">{staleGridChanges.flatMap((change) => Object.entries(change.fields).map(([field, patch]) => <li key={`${change.sheetId}:${change.rowIndex}:${field}`}>{change.categoryId}, row {change.rowIndex + 1}, {field}: {String(patch?.oldValue ?? '—')} → {String(patch?.newValue ?? '—')}</li>))}{orphanedGridDrafts.map((draft) => <li key={draft.id}>Unavailable category {draft.categoryId}: {Object.entries(draft.values).map(([field, value]) => `${field}=${String(value ?? '—')}`).join(', ') || 'empty product draft'}</li>)}</ul></details><div className="flex flex-wrap gap-2">{staleGridChanges.length ? <Button type="button" variant="secondary" size="sm" onClick={reapplyRetainedChanges}>Reapply available edits as local changes</Button> : null}<Button type="button" variant="secondary" size="sm" onClick={() => setRefreshConfirmOpen(true)}>Discard retained work and reload</Button></div></div> : null}
+    {restoredGridWork && !staleGridChanges.length && !orphanedGridDrafts.length ? <p className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text-secondary" role="status">Restored inventory work is held locally. It will not autosave; click Save when you are ready.</p> : null}
     {refreshError ? <p className="rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-sm text-error" role="alert">{refreshError}</p> : null}
     {saveError ? <p className="rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-sm text-error" role="alert">{saveError}</p> : null}
     {saveResult ? <SaveSummary result={saveResult} /> : null}
@@ -1033,8 +1100,8 @@ export function InventoryGridPage() {
       onDismissConflict={() => { if (selectedGalleryRow) setGalleryConflictIntents((current) => { const next = new Map(current); next.delete(selectedGalleryRow.id); return next }) }}
     />
 
-    {hasAdminPowers(role) ? <Dialog open={columnPickerOpen} onOpenChange={setColumnPickerOpen}><DialogContent><DialogHeader><DialogTitle>Add shared fields</DialogTitle><DialogDescription>Choose optional Product fields made available to every Inventory Workbook user. Personal column layouts stay on each browser.</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void saveColumns() }}><fieldset className="grid max-h-[55dvh] grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2" disabled={updateSettingsMutation.isPending}>{OPTIONAL_COLUMNS.map((column) => <label key={column.key} className="flex min-h-11 items-center gap-2 rounded-lg border border-border bg-background px-3 text-sm"><input type="checkbox" checked={selectedColumns.includes(column.key)} onChange={(event) => setSelectedColumns((current) => event.target.checked ? [...current, column.key] : current.filter((key) => key !== column.key))} />{column.label}</label>)}</fieldset><DialogFormActions isSubmitting={updateSettingsMutation.isPending} submitLabel="Save shared fields" submittingLabel="Saving..." onCancel={() => setColumnPickerOpen(false)} /></form></DialogContent></Dialog> : null}
-    {hasAdminPowers(role) ? <Dialog open={categoryDialogOpen} onOpenChange={setCategoryDialogOpen}><DialogContent><DialogHeader><DialogTitle>Create category</DialogTitle><DialogDescription>Add a local category and refresh the workbook to create its sheet.</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={createCategory}><FormField htmlFor="inventory-category-name" label="Category name"><Input id="inventory-category-name" disabled={isSaving} value={categoryName} onChange={(event) => setCategoryName(event.target.value)} /></FormField><FormField htmlFor="inventory-category-description" label="Description" hint="Optional"><Input id="inventory-category-description" disabled={isSaving} value={categoryDescription} onChange={(event) => setCategoryDescription(event.target.value)} /></FormField>{saveError ? <p role="alert" className="text-sm text-red-700">{saveError}</p> : null}<DialogFormActions isSubmitting={createCategoryMutation.isPending} submitLabel="Create category" submittingLabel="Creating..." onCancel={() => setCategoryDialogOpen(false)} /></form></DialogContent></Dialog> : null}
+    {hasAdminPowers(role) ? <Dialog open={columnPickerOpen} onOpenChange={closeColumnPicker}><DialogContent><DialogHeader><DialogTitle>Add shared fields</DialogTitle><DialogDescription>Choose optional Product fields made available to every Inventory Workbook user. Personal column layouts stay on each browser.</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void saveColumns() }}><fieldset className="grid max-h-[55dvh] grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2" disabled={updateSettingsMutation.isPending}>{OPTIONAL_COLUMNS.map((column) => <label key={column.key} className="flex min-h-11 items-center gap-2 rounded-lg border border-border bg-background px-3 text-sm"><input type="checkbox" checked={selectedColumns.includes(column.key)} onChange={(event) => setSelectedColumns((current) => event.target.checked ? [...current, column.key] : current.filter((key) => key !== column.key))} />{column.label}</label>)}</fieldset><DialogFormActions isSubmitting={updateSettingsMutation.isPending} submitLabel="Save shared fields" submittingLabel="Saving..." onCancel={() => closeColumnPicker(false)} /></form></DialogContent></Dialog> : null}
+    {hasAdminPowers(role) ? <Dialog open={categoryDialogOpen} onOpenChange={closeCategoryDialog}><DialogContent><DialogHeader><DialogTitle>Create category</DialogTitle><DialogDescription>Add a local category and refresh the workbook to create its sheet.</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={createCategory}><FormField htmlFor="inventory-category-name" label="Category name"><Input id="inventory-category-name" disabled={isSaving} value={categoryName} onChange={(event) => setCategoryName(event.target.value)} /></FormField><FormField htmlFor="inventory-category-description" label="Description" hint="Optional"><Input id="inventory-category-description" disabled={isSaving} value={categoryDescription} onChange={(event) => setCategoryDescription(event.target.value)} /></FormField>{saveError ? <p role="alert" className="text-sm text-red-700">{saveError}</p> : null}<DialogFormActions isSubmitting={createCategoryMutation.isPending} submitLabel="Create category" submittingLabel="Creating..." onCancel={() => closeCategoryDialog(false)} /></form></DialogContent></Dialog> : null}
 
     {activeSheet ? <div ref={gridCardRef} className="inventory-grid-workspace overflow-hidden rounded-xl border border-border bg-white">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3"><div><h2 className="text-base font-semibold">{query.data?.workbook.name || 'Verde Inventory'}</h2><p role="status" aria-live="polite" className="text-sm text-text-secondary">{productCount} products · {session.sheets.length} categories · {statusText}{dirtyCellCount ? ` · ${dirtyChanges.length} changed rows / ${dirtyCellCount} cells` : ''}{autosaveEnabled ? ' · autosave on' : ' · manual save'}</p></div><Button variant="secondary" size="sm" aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} onClick={() => void handleFullscreen()}>{isFullscreen ? <Minimize2 /> : <Maximize2 />}{isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}</Button></div>
@@ -1050,7 +1117,7 @@ export function InventoryGridPage() {
         document.getElementById(`inventory-category-${nextSheet.sheetId}`)?.focus()
       }}>{sheet.categoryName} <span>{count}{dirty ? ' ·' : ''}</span></button> })}</div>
       <div id="inventory-grid-panel" role="tabpanel" aria-labelledby={`inventory-category-${activeSheet.sheetId}`} className={cn('inventory-grid-host', isSaving && 'is-busy')} inert={isSaving}>
-        <InventoryDataGrid onDiscardDraft={discardDraft} onEditingChanged={setIsEditing} rows={activeRows} pinnedDraftIds={activePinnedDraftIds} sheet={activeSheet} role={role} columnLayout={columnLayout} onColumnLayoutChange={handleColumnLayoutChange} isBusy={isSaving} onGridReady={handleGridReady} onSelectionChanged={handleSelectionChanged} onCellEditRequest={handleEdit} getGalleryItems={getGalleryItems} isGalleryBusy={isGalleryRowBusy} isRowEditable={isRowEditable} onGalleryClick={handleGalleryClick} focusDraftId={draftFocusId} onDraftFocused={handleDraftFocused} />
+        <InventoryDataGrid key={`${actorId}:${role}:${activeSheet.sheetId}`} onDiscardDraft={discardDraft} onEditingChanged={setIsEditing} rows={activeRows} pinnedDraftIds={activePinnedDraftIds} sheet={activeSheet} role={role} columnLayout={columnLayout} onColumnLayoutChange={handleColumnLayoutChange} isBusy={isSaving} onGridReady={handleGridReady} onSelectionChanged={handleSelectionChanged} onCellEditRequest={handleEdit} getGalleryItems={getGalleryItems} isGalleryBusy={isGalleryRowBusy} isRowEditable={isRowEditable} onGalleryClick={handleGalleryClick} focusDraftId={draftFocusId} onDraftFocused={handleDraftFocused} />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-slate-50 px-4 py-2 text-xs text-text-secondary"><span>{activeRows.length} rows in {activeSheet.categoryName}</span></div>
     </div> : <div className="rounded-xl border border-border bg-surface p-10 text-center"><h2 className="font-semibold">No inventory categories</h2><p className="mt-1 text-sm text-text-secondary">An Admin can create a category to start adding products.</p></div>}

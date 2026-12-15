@@ -3,6 +3,7 @@ import type { UserRole } from '../../types/auth.ts'
 import type {
   CreateInventoryGridProductBody,
   InventoryWorkbookChangesResponse,
+  InventoryWorkbookFieldPatch,
   InventoryWorkbookFieldValue,
   InventoryWorkbookResponse,
   InventoryWorkbookRowChange,
@@ -54,6 +55,36 @@ export type InventoryGridSession = {
   writableColumnsBySheet: Map<string, Set<InventoryWorkbookWritableField>>
 }
 
+export type InventoryGridStoredChange = {
+  sheetId: string
+  categoryId: string
+  rowIndex: number
+  baseUpdatedAt: string
+  fields: Partial<Record<Exclude<InventoryWorkbookWritableField, 'imageUrl'>, InventoryWorkbookFieldPatch>>
+}
+
+export type InventoryGridStoredProductDraft = {
+  id: string
+  sheetId: string
+  categoryId: string
+  draftOrder: number
+  values: Partial<Record<Exclude<InventoryWorkbookWritableField, 'imageUrl'>, InventoryGridCellValue>>
+}
+
+export type InventoryGridStoredDraft = {
+  activeSheetId: string
+  changes: InventoryGridStoredChange[]
+  staleChanges: InventoryGridStoredChange[]
+  newProducts: InventoryGridStoredProductDraft[]
+}
+
+export type InventoryGridDraftRestore = {
+  rows: InventoryGridRow[]
+  activeSheetId: string
+  staleChanges: InventoryGridStoredChange[]
+  orphanedDrafts: InventoryGridStoredProductDraft[]
+}
+
 export type ValidationResult = { valid: true; value: InventoryGridCellValue } | { valid: false; message: string; value: InventoryGridCellValue }
 
 const TEXT_FIELDS = new Set<InventoryWorkbookWritableField>([
@@ -81,6 +112,25 @@ export const storeKeeperRestrictedInventoryFields = new Set<InventoryWorkbookWri
 export const rowKey = (sheetId: string, rowIndex: number) => `${sheetId}:${rowIndex}`
 
 export const getSessionRowId = (sheetId: string, rowIndex: number) => `inventory:${sheetId}:${rowIndex}`
+
+export const validateInventoryGridStoredDraft = (value: unknown): InventoryGridStoredDraft | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as Partial<InventoryGridStoredDraft>
+  const isValue = (item: unknown) => item === null || typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean'
+  const isChange = (change: unknown): change is InventoryGridStoredChange => {
+    if (!change || typeof change !== 'object' || Array.isArray(change)) return false
+    const row = change as InventoryGridStoredChange
+    return typeof row.sheetId === 'string' && typeof row.categoryId === 'string' && Number.isSafeInteger(row.rowIndex) && row.rowIndex >= 0 && typeof row.baseUpdatedAt === 'string' && Boolean(row.fields) && typeof row.fields === 'object' && Object.entries(row.fields).every(([field, patch]) => field !== 'imageUrl' && isWritableField(field) && patch !== null && typeof patch === 'object' && isValue(patch.newValue) && (patch.oldValue === undefined || isValue(patch.oldValue)))
+  }
+  const isProduct = (draft: unknown): draft is InventoryGridStoredProductDraft => {
+    if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return false
+    const row = draft as InventoryGridStoredProductDraft
+    return typeof row.id === 'string' && row.id.startsWith('draft:') && typeof row.sheetId === 'string' && typeof row.categoryId === 'string' && Number.isSafeInteger(row.draftOrder) && row.draftOrder >= 0 && Boolean(row.values) && typeof row.values === 'object' && Object.entries(row.values).every(([field, item]) => field !== 'imageUrl' && isWritableField(field) && isValue(item))
+  }
+  return typeof candidate.activeSheetId === 'string' && Array.isArray(candidate.changes) && candidate.changes.every(isChange) && Array.isArray(candidate.staleChanges) && candidate.staleChanges.every(isChange) && Array.isArray(candidate.newProducts) && candidate.newProducts.every(isProduct)
+    ? candidate as InventoryGridStoredDraft
+    : null
+}
 
 export const partitionInventoryGridRows = (rows: InventoryGridRow[], pinnedDraftIds?: ReadonlySet<string>): InventoryGridPartition => {
   const shouldPin = (row: InventoryGridRow) => row.kind === 'draft' && (pinnedDraftIds ? pinnedDraftIds.has(row.id) : true)
@@ -238,6 +288,109 @@ export const buildDirtyChanges = (rows: InventoryGridRow[], session: InventoryGr
     }
   }
   return changes
+}
+
+export const createInventoryGridDraftRow = (
+  sheet: InventoryWorkbookSheetMetadata,
+  rows: InventoryGridRow[],
+  id: string,
+  draftOrder: number,
+): InventoryGridRow => {
+  const rowIndex = Math.max(sheet.firstDataRowIndex, ...rows.filter((row) => row.sheetId === sheet.sheetId).map((row) => row.rowIndex + 1))
+  const row: InventoryGridRow = { id, kind: 'draft', sheetId: sheet.sheetId, sheetName: sheet.categoryName, categoryId: sheet.categoryId, rowIndex, displayRowNumber: rowIndex + 1, draftOrder }
+  for (const column of sheet.columns) {
+    if (column.key === 'updatedAt') continue
+    row[column.key] = column.key === 'price' || column.key === 'totalQuantity' ? 0 : column.key === 'published' ? true : column.key === 'featured' ? false : null
+  }
+  return row
+}
+
+export const serializeInventoryGridDraft = (
+  rows: InventoryGridRow[],
+  session: InventoryGridSession,
+  activeSheetId: string,
+  staleChanges: InventoryGridStoredChange[] = [],
+  orphanedDrafts: InventoryGridStoredProductDraft[] = [],
+): InventoryGridStoredDraft => {
+  const changes: InventoryGridStoredChange[] = []
+  for (const change of buildDirtyChanges(rows, session)) {
+    const fields: InventoryGridStoredChange['fields'] = {}
+    for (const [field, patch] of Object.entries(change.fields)) {
+      if (field !== 'imageUrl') fields[field as Exclude<InventoryWorkbookWritableField, 'imageUrl'>] = patch
+    }
+    if (Object.keys(fields).length) changes.push({ sheetId: change.sheetId, categoryId: change.categoryId, rowIndex: change.rowIndex, baseUpdatedAt: change.baseUpdatedAt, fields })
+  }
+
+  const newProducts: InventoryGridStoredProductDraft[] = rows.filter((row) => row.kind === 'draft').map((row) => {
+    const values: InventoryGridStoredProductDraft['values'] = {}
+    for (const field of session.writableColumnsBySheet.get(row.sheetId) ?? []) {
+      if (field === 'imageUrl') continue
+      const value = row[field] as InventoryGridCellValue
+      const isDefault = value === null || value === '' || (['price', 'totalQuantity'].includes(field) && value === 0) || (field === 'published' && value === true) || (field === 'featured' && value === false)
+      if (!isDefault) values[field] = value
+    }
+    return { id: row.id, sheetId: row.sheetId, categoryId: row.categoryId, draftOrder: row.draftOrder ?? row.rowIndex, values }
+  })
+  const seenDraftIds = new Set(newProducts.map((draft) => draft.id))
+  newProducts.push(...orphanedDrafts.filter((draft) => !seenDraftIds.has(draft.id)))
+  return { activeSheetId, changes, staleChanges, newProducts }
+}
+
+export const restoreInventoryGridDraft = (session: InventoryGridSession, stored: InventoryGridStoredDraft): InventoryGridDraftRestore => {
+  const rows = [...session.rows]
+  const staleChanges = [...stored.staleChanges]
+  for (const change of stored.changes) {
+    const id = getSessionRowId(change.sheetId, change.rowIndex)
+    const baseline = session.baseline.get(id)
+    const rowIndex = rows.findIndex((row) => row.id === id)
+    const unchanged = baseline && rowIndex >= 0 && baseline.categoryId === change.categoryId && baseline.baseUpdatedAt === change.baseUpdatedAt && Object.entries(change.fields).every(([field, patch]) => valuesEqual(baseline.values[field as InventoryWorkbookWritableField], patch?.oldValue))
+    if (!unchanged) {
+      staleChanges.push(change)
+      continue
+    }
+    const row = { ...rows[rowIndex]! }
+    for (const [field, patch] of Object.entries(change.fields)) {
+      row[field] = normalizeInventoryFieldValue(field, patch?.newValue)
+    }
+    rows[rowIndex] = row
+  }
+
+  const orphanedDrafts: InventoryGridStoredProductDraft[] = []
+  for (const draft of stored.newProducts) {
+    const sheet = session.sheets.find((candidate) => candidate.categoryId === draft.categoryId)
+    if (!sheet) {
+      orphanedDrafts.push(draft)
+      continue
+    }
+    const row = createInventoryGridDraftRow(sheet, rows, draft.id, draft.draftOrder)
+    Object.assign(row, draft.values)
+    rows.push(row)
+  }
+  const activeSheetId = session.sheets.some((sheet) => sheet.sheetId === stored.activeSheetId) ? stored.activeSheetId : session.sheets[0]?.sheetId ?? ''
+  return { rows, activeSheetId, staleChanges, orphanedDrafts }
+}
+
+export const reapplyStaleInventoryChanges = (
+  rows: InventoryGridRow[],
+  session: InventoryGridSession,
+  changes: InventoryGridStoredChange[],
+): { rows: InventoryGridRow[]; remaining: InventoryGridStoredChange[] } => {
+  const nextRows = [...rows]
+  const remaining: InventoryGridStoredChange[] = []
+  for (const change of changes) {
+    const id = getSessionRowId(change.sheetId, change.rowIndex)
+    const index = nextRows.findIndex((row) => row.id === id && row.kind === 'persisted')
+    const writable = session.writableColumnsBySheet.get(change.sheetId)
+    const fields = Object.keys(change.fields)
+    if (index < 0 || !writable || fields.some((field) => !writable.has(field as InventoryWorkbookWritableField))) {
+      remaining.push(change)
+      continue
+    }
+    const row = { ...nextRows[index]! }
+    for (const [field, patch] of Object.entries(change.fields)) row[field] = normalizeInventoryFieldValue(field, patch?.newValue)
+    nextRows[index] = row
+  }
+  return { rows: nextRows, remaining }
 }
 
 export const buildDraftBody = (row: InventoryGridRow, columns: InventoryWorkbookSheetMetadata['columns']): { body: Partial<CreateInventoryGridProductBody> } | { error: string } => {

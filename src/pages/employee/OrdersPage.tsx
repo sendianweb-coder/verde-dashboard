@@ -1,9 +1,11 @@
 import type { ColumnDef } from '@tanstack/react-table'
 import { useMemo } from 'react'
+import { useSearchParams } from 'react-router-dom'
 
 import { PageHeader } from '@/components/layout/PageHeader'
 import { DataTable } from '@/components/shared/DataTable'
 import { StatusBadge } from '@/components/shared/StatusBadge'
+import { Button } from '@/components/ui/button'
 import { useOrders } from '@/hooks/useOrders'
 import { getErrorMessage } from '@/lib/errors'
 import type { Order } from '@/types/order'
@@ -18,6 +20,9 @@ function formatAmount(value: string) {
 
 export function EmployeeOrdersPage() {
   const ordersQuery = useOrders()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const selectedOrder = searchParams.get('order')
+  const orders = ordersQuery.data ?? []
   const columns = useMemo<Array<ColumnDef<Order>>>(
     () => [
       { accessorKey: 'id', header: 'Order' },
@@ -50,8 +55,17 @@ export function EmployeeOrdersPage() {
       <PageHeader title="Orders" subtitle="Review website orders" />
 
       <DataTable
-        data={ordersQuery.data ?? []}
+        key={selectedOrder ?? 'all'}
+        data={selectedOrder ? orders.filter((order) => order.id === selectedOrder) : orders}
         columns={columns}
+        persistBrowsing={!selectedOrder}
+        enableSearch={!selectedOrder}
+        actions={selectedOrder ? (
+          <Button variant="outline" size="sm" onClick={() => setSearchParams((params) => {
+            params.delete('order')
+            return params
+          })}>Show all orders</Button>
+        ) : undefined}
         title="Website Orders"
         description="Review website orders available to you."
         resultsLabel="orders"

@@ -10,7 +10,7 @@ import {
   readInventoryColumnLayout,
   writeInventoryColumnLayout,
 } from './columnLayout.ts'
-import { buildDirtyChanges, buildDraftBody, buildInventoryGridSession, createInventoryGridHistory, getSessionRowId, partitionInventoryGridRows, reconcileSaveResponse, recordInventoryGridEdit, redoInventoryGridEdit, undoInventoryGridEdit, validateInventoryField } from './gridAdapter.ts'
+import { buildDirtyChanges, buildDraftBody, buildInventoryGridSession, createInventoryGridHistory, getSessionRowId, partitionInventoryGridRows, reapplyStaleInventoryChanges, reconcileSaveResponse, recordInventoryGridEdit, redoInventoryGridEdit, restoreInventoryGridDraft, serializeInventoryGridDraft, undoInventoryGridEdit, validateInventoryField, validateInventoryGridStoredDraft } from './gridAdapter.ts'
 
 const response = {
   workbook: {
@@ -67,6 +67,40 @@ assert.equal(validateInventoryField('catalogVisibility', 'invalid').valid, false
 
 const draft = { id: 'draft:1', kind: 'draft' as const, sheetId: 'sheet-a', sheetName: 'Indoor', categoryId: 'cat-a', rowIndex: 3, displayRowNumber: 4, draftOrder: 1, sku: 'D-1', name: 'Draft', price: 0, totalQuantity: 1 }
 const newerDraft = { ...draft, id: 'draft:2', rowIndex: 4, displayRowNumber: 5, draftOrder: 2 }
+const imageWritableColumns = new Map(session.writableColumnsBySheet)
+imageWritableColumns.set('sheet-a', new Set([...session.writableColumnsBySheet.get('sheet-a')!, 'imageUrl']))
+const imageWritableSession = { ...session, writableColumnsBySheet: imageWritableColumns }
+const retainedRows = edited.map((row) => row.id === getSessionRowId('sheet-a', 1) ? { ...row, imageUrl: 'https://example.com/plant.png' } : row)
+const retainedDraft = { ...draft, imageUrl: 'blob:temporary-preview' }
+const savedGridDraft = serializeInventoryGridDraft([...retainedRows, retainedDraft], imageWritableSession, 'sheet-a')
+assert.deepEqual(validateInventoryGridStoredDraft(savedGridDraft), savedGridDraft)
+assert.equal('imageUrl' in (savedGridDraft.changes[0]?.fields ?? {}), false)
+assert.equal(JSON.stringify(savedGridDraft).includes('token-a'), false)
+assert.equal(JSON.stringify(savedGridDraft).includes('temporary-preview'), false)
+const restoredGrid = restoreInventoryGridDraft(session, savedGridDraft)
+assert.equal(restoredGrid.rows.find((row) => row.id === getSessionRowId('sheet-a', 1))?.sku, 'A-EDITED')
+assert.equal(restoredGrid.rows.find((row) => row.id === 'draft:1')?.name, 'Draft')
+const freshCellData = {
+  ...response.workbook.sheets['sheet-a']!.cellData,
+  1: { ...response.workbook.sheets['sheet-a']!.cellData[1], 4: { v: '2026-02-01T00:00:00.000Z' } },
+}
+const freshWorkbook = {
+  ...response,
+  workbook: {
+    ...response.workbook,
+    sheets: {
+      ...response.workbook.sheets,
+      'sheet-a': { ...response.workbook.sheets['sheet-a'], cellData: freshCellData },
+    },
+  },
+}
+const freshSession = buildInventoryGridSession(freshWorkbook as unknown as Parameters<typeof buildInventoryGridSession>[0])
+const staleRestore = restoreInventoryGridDraft(freshSession, savedGridDraft)
+assert.equal(staleRestore.staleChanges.length, 1)
+assert.equal(staleRestore.rows.find((row) => row.id === getSessionRowId('sheet-a', 1))?.sku, 'A-1')
+const reapplied = reapplyStaleInventoryChanges(staleRestore.rows, freshSession, staleRestore.staleChanges)
+assert.equal(reapplied.remaining.length, 0)
+assert.equal(buildDirtyChanges(reapplied.rows, freshSession)[0]?.fields.sku?.oldValue, 'A-1')
 const partition = partitionInventoryGridRows([session.rows[0]!, draft, newerDraft])
 assert.deepEqual(partition.pinnedTopRows.map((row) => row.id), ['draft:2', 'draft:1'])
 assert.deepEqual(partition.bodyRows.map((row) => row.id), [session.rows[0]!.id])

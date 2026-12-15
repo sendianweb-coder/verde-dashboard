@@ -33,7 +33,7 @@ export interface RuntimeSettings {
 }
 export interface SettingsPatch {
   version: number
-  values: SettingsData[SettingsSection]
+  values: Partial<SettingsData['general']> | SettingsData['accounting'] | SettingsData['connections'] | SettingsData['access']
   secrets?: SecretPatch
   acknowledgeImpact: boolean
   testProofs?: Partial<Record<ConnectionProvider, string>>

@@ -1,5 +1,4 @@
 import { ArrowLeft, Boxes, CalendarClock, ClipboardList, Package, Printer } from 'lucide-react'
-import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -14,6 +13,7 @@ import { StatusBadge } from '@/components/shared/StatusBadge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useCancelRequest, useRequest, useUpdateRequest } from '@/hooks/useRequests'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { getErrorMessage } from '@/lib/errors'
 import { ProductUnitPrice } from '@/components/shared/ProductUnitPrice'
 import { canEditRequestItems, requestItemsEditDescription, resolveRequestItemsEditOutcome } from '@/lib/requestEdit'
@@ -39,6 +39,15 @@ function formatRequestDate(value: string) {
 
 function formatRequestDateTime(value: string) {
   return detailDateTimeFormatter.format(new Date(value))
+}
+
+type RequestNotesDraft = { value: string; dirty: boolean; baseline: { status: 'PENDING'; notes: string } | null }
+const EMPTY_REQUEST_NOTES_DRAFT: RequestNotesDraft = { value: '', dirty: false, baseline: null }
+const validateRequestNotesDraft = (value: unknown): RequestNotesDraft | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as Partial<RequestNotesDraft>
+  if (typeof candidate.value !== 'string' || typeof candidate.dirty !== 'boolean' || (candidate.baseline !== null && (!candidate.baseline || candidate.baseline.status !== 'PENDING' || typeof candidate.baseline.notes !== 'string'))) return null
+  return candidate as RequestNotesDraft
 }
 
 const itemIssueReasonLabels: Record<NonNullable<InternalRequestItem['issueReason']>, string> = {
@@ -77,7 +86,7 @@ export function EmployeeRequestDetailPage() {
   const requestQuery = useRequest(id)
   const cancelRequestMutation = useCancelRequest()
   const updateRequestMutation = useUpdateRequest()
-  const [editableNotes, setEditableNotes] = useState<string | null>(null)
+  const [notesDraft, setNotesDraft, clearNotesDraft] = usePageSessionState<RequestNotesDraft>(`request-notes:${id}`, EMPTY_REQUEST_NOTES_DRAFT, true, validateRequestNotesDraft)
 
   if (requestQuery.isLoading) {
     return <PageSkeleton />
@@ -93,7 +102,8 @@ export function EmployeeRequestDetailPage() {
     return <EmptyState title="Request not found" description="The request could not be loaded or no longer exists." />
   }
 
-  const currentNotes = editableNotes ?? (request.notes ?? '')
+  const currentNotes = notesDraft.dirty ? notesDraft.value : (request.notes ?? '')
+  const notesConflict = Boolean(notesDraft.dirty && (!notesDraft.baseline || request.status !== notesDraft.baseline.status || (request.notes ?? '') !== notesDraft.baseline.notes))
 
   const requestHistory = request.history ?? []
   const submittedAt = formatRequestDateTime(request.createdAt)
@@ -104,6 +114,7 @@ export function EmployeeRequestDetailPage() {
       await cancelRequestMutation.mutateAsync({
         id: request.id,
       })
+      clearNotesDraft()
       toast.success('Request cancelled')
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'cancel' }))
@@ -112,12 +123,17 @@ export function EmployeeRequestDetailPage() {
 
   const handleUpdateNotes = async () => {
     try {
+      const refreshed = await requestQuery.refetch()
+      if (refreshed.isError || !refreshed.data || refreshed.data.status !== 'PENDING' || !notesDraft.baseline || refreshed.data.notes !== notesDraft.baseline.notes) {
+        toast.error('This request changed since the notes draft began. Your draft is retained; review the latest request before saving.')
+        return
+      }
       await updateRequestMutation.mutateAsync({
-        id: request.id,
+        id: refreshed.data.id,
         payload: { notes: currentNotes.trim() || undefined },
       })
       toast.success('Request notes updated')
-      setEditableNotes(null)
+      clearNotesDraft()
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'update' }))
       throw error
@@ -190,6 +206,7 @@ export function EmployeeRequestDetailPage() {
 
         {request.project.description ? <p className="mt-4 rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-secondary">{request.project.description}</p> : null}
 
+        {notesConflict ? <p role="alert" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning bg-pending-bg px-3 py-2 text-sm text-pending-text">The request notes or status changed since this draft began. Your text is retained but cannot be saved over the newer request. Draft: {notesDraft.value}<Button type="button" variant="secondary" size="sm" onClick={clearNotesDraft}>Discard edits</Button></p> : null}
         {request.status === 'PENDING' ? (
           <div className="mt-4 space-y-2">
             <label htmlFor="request-notes" className="text-sm font-medium text-text-primary">
@@ -198,10 +215,11 @@ export function EmployeeRequestDetailPage() {
             <Input
               id="request-notes"
               value={currentNotes}
-              onChange={(event) => setEditableNotes(event.target.value)}
+              onChange={(event) => setNotesDraft((current) => ({ value: event.target.value, dirty: true, baseline: current.baseline ?? { status: 'PENDING', notes: request.notes ?? '' } }))}
               placeholder="Add or update notes"
             />
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-2">
+              {notesDraft.dirty ? <Button type="button" variant="ghost" onClick={clearNotesDraft}>Discard edits</Button> : null}
               <ConfirmDialog
                 title="Save request notes"
                 description="Update notes for this pending request?"
@@ -236,17 +254,11 @@ export function EmployeeRequestDetailPage() {
               <Boxes className="size-3.5" />
               {request.summary?.itemCount ?? request.items.length} items / {request.summary?.totalRequestedQuantity ?? request.items.reduce((total, item) => total + item.quantity, 0)} units
             </span>
-            {canEditRequestItems(request.status) ? (
-              <RequestItemsEditor
-                request={request}
-                mode="requester"
-                trigger={
-                  <Button type="button" variant="secondary" size="sm">
-                    Edit Items
-                  </Button>
-                }
-              />
-            ) : null}
+            <RequestItemsEditor
+              request={request}
+              mode="requester"
+              trigger={canEditRequestItems(request.status) ? <Button type="button" variant="secondary" size="sm">Edit Items</Button> : null}
+            />
           </div>
         </div>
 

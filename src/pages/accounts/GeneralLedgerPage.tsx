@@ -1,16 +1,23 @@
-import { useState } from 'react'
-
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useAccounts, useLedger } from '@/hooks/useAccounts'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { formatDecimal } from '@/lib/accountsDecimal'
 import { AccountsQueryState } from './components/AccountsQueryState'
 
+const EMPTY_LEDGER_FILTERS = { accountId: '', from: '', to: '', projectId: '' }
+const validateLedgerBrowse = (value: unknown) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as { filters?: typeof EMPTY_LEDGER_FILTERS; applied?: typeof EMPTY_LEDGER_FILTERS }
+  const valid = (filters: unknown): filters is typeof EMPTY_LEDGER_FILTERS => Boolean(filters && typeof filters === 'object' && ['accountId', 'from', 'to', 'projectId'].every((key) => typeof (filters as Record<string, unknown>)[key] === 'string'))
+  return valid(candidate.filters) && valid(candidate.applied) ? candidate as { filters: typeof EMPTY_LEDGER_FILTERS; applied: typeof EMPTY_LEDGER_FILTERS } : null
+}
+
 export function AccountsGeneralLedgerPage() {
-  const [filters, setFilters] = useState({ accountId: '', from: '', to: '', projectId: '' })
-  const [applied, setApplied] = useState(filters)
+  const [browse, setBrowse] = usePageSessionState('accounts-ledger-browse', { filters: EMPTY_LEDGER_FILTERS, applied: EMPTY_LEDGER_FILTERS }, true, validateLedgerBrowse)
+  const { filters, applied } = browse
   const accounts = useAccounts()
 
   const ledger = useLedger({
@@ -32,7 +39,7 @@ export function AccountsGeneralLedgerPage() {
           <select
             className="h-9 min-w-[16rem] rounded-lg border border-border bg-background px-3 text-sm"
             value={filters.accountId}
-            onChange={(event) => setFilters({ ...filters, accountId: event.target.value })}
+            onChange={(event) => setBrowse((current) => ({ ...current, filters: { ...current.filters, accountId: event.target.value } }))}
           >
             <option value="">All accounts</option>
             {(accounts.data ?? []).map((account) => (
@@ -42,25 +49,24 @@ export function AccountsGeneralLedgerPage() {
         </label>
         <label className="grid gap-1 text-sm">
           <span className="text-text-secondary">From</span>
-          <Input type="date" value={filters.from} onChange={(event) => setFilters({ ...filters, from: event.target.value })} />
+          <Input type="date" value={filters.from} onChange={(event) => setBrowse((current) => ({ ...current, filters: { ...current.filters, from: event.target.value } }))} />
         </label>
         <label className="grid gap-1 text-sm">
           <span className="text-text-secondary">To</span>
-          <Input type="date" value={filters.to} onChange={(event) => setFilters({ ...filters, to: event.target.value })} />
+          <Input type="date" value={filters.to} onChange={(event) => setBrowse((current) => ({ ...current, filters: { ...current.filters, to: event.target.value } }))} />
         </label>
         <label className="grid gap-1 text-sm">
           <span className="text-text-secondary">Project ID (optional)</span>
-          <Input value={filters.projectId} onChange={(event) => setFilters({ ...filters, projectId: event.target.value })} placeholder="Project reference" />
+          <Input value={filters.projectId} onChange={(event) => setBrowse((current) => ({ ...current, filters: { ...current.filters, projectId: event.target.value } }))} placeholder="Project reference" />
         </label>
         <div className="flex gap-2">
-          <Button type="button" onClick={() => setApplied(filters)}>Apply</Button>
+          <Button type="button" onClick={() => setBrowse((current) => ({ ...current, applied: current.filters }))}>Apply</Button>
           <Button
             type="button"
             variant="secondary"
             onClick={() => {
               const cleared = { accountId: '', from: '', to: '', projectId: '' }
-              setFilters(cleared)
-              setApplied(cleared)
+              setBrowse({ filters: cleared, applied: cleared })
             }}
           >
             Clear

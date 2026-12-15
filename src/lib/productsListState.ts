@@ -1,6 +1,6 @@
 import type { SortingState } from '@tanstack/react-table'
 
-export type ProductStockFilter = 'all' | 'instock' | 'outofstock'
+export type ProductStockFilter = 'all' | 'instock' | 'outofstock' | 'healthy' | 'low' | 'critical'
 export type ProductBooleanFilter = 'all' | 'true' | 'false'
 
 export interface ProductsListState {
@@ -12,10 +12,14 @@ export interface ProductsListState {
   pageIndex: number
   pageSize: number
   sorting: SortingState
+  minPrice?: string
+  maxPrice?: string
+  minAvailable?: string
+  reservedOnly?: boolean
 }
 
 const PAGE_SIZES = new Set([5, 10, 20, 50])
-const SORTABLE_COLUMNS = new Set(['name', 'category_name', 'totalQuantity', 'price'])
+const SORTABLE_COLUMNS = new Set(['name', 'category_name', 'totalQuantity', 'availableQuantity', 'price'])
 const DEFAULT_PAGE_SIZE = 20
 const SCROLL_STORAGE_PREFIX = 'verde:products-list:scroll:'
 
@@ -49,6 +53,10 @@ function parseSorting(params: URLSearchParams): SortingState {
   return sorting
 }
 
+function parseDecimalFilter(value: string | null, places: number, max: number) {
+  return value && new RegExp(`^\\d+(?:\\.\\d{1,${places}})?$`).test(value) && Number.isFinite(Number(value)) && Number(value) <= max ? value : undefined
+}
+
 export function parseProductsListState(params: URLSearchParams): ProductsListState {
   const pageSizeParam = getSingleParam(params, 'pageSize')
   const pageSizeValue = pageSizeParam && /^[1-9]\d*$/.test(pageSizeParam) ? Number(pageSizeParam) : NaN
@@ -58,12 +66,17 @@ export function parseProductsListState(params: URLSearchParams): ProductsListSta
   return {
     search: getSingleParam(params, 'search') ?? '',
     category: category && category !== 'all' && category.length <= 256 && category === category.trim() ? category : 'all',
-    stock: parseEnum(getSingleParam(params, 'stock'), ['all', 'instock', 'outofstock'], 'all'),
+    stock: parseEnum(getSingleParam(params, 'stock'), ['all', 'instock', 'outofstock', 'healthy', 'low', 'critical'], 'all'),
     featured: parseEnum(getSingleParam(params, 'featured'), ['all', 'true', 'false'], 'all'),
     published: parseEnum(getSingleParam(params, 'published'), ['all', 'true', 'false'], 'all'),
     pageIndex: parsePageIndex(getSingleParam(params, 'page'), pageSize),
     pageSize,
     sorting: parseSorting(params),
+    ...Object.fromEntries(['minPrice', 'maxPrice', 'minAvailable'].flatMap((key) => {
+      const value = parseDecimalFilter(getSingleParam(params, key), key === 'minAvailable' ? 3 : 2, key === 'minAvailable' ? 2147483647 : 9999999999.99)
+      return value === undefined ? [] : [[key, value]]
+    })),
+    ...(getSingleParam(params, 'reservedOnly') === 'true' ? { reservedOnly: true } : {}),
   }
 }
 
@@ -76,7 +89,7 @@ export function serializeProductsListState(state: ProductsListState) {
   const category = state.category !== 'all' && state.category.length <= 256 && state.category === state.category.trim()
     ? state.category
     : 'all'
-  const stock = parseEnum(state.stock, ['all', 'instock', 'outofstock'], 'all')
+  const stock = parseEnum(state.stock, ['all', 'instock', 'outofstock', 'healthy', 'low', 'critical'], 'all')
   const featured = parseEnum(state.featured, ['all', 'true', 'false'], 'all')
   const published = parseEnum(state.published, ['all', 'true', 'false'], 'all')
 
@@ -85,6 +98,11 @@ export function serializeProductsListState(state: ProductsListState) {
   if (stock !== 'all') params.set('stock', stock)
   if (featured !== 'all') params.set('featured', featured)
   if (published !== 'all') params.set('published', published)
+  for (const key of ['minPrice', 'maxPrice', 'minAvailable'] as const) {
+    const value = parseDecimalFilter(state[key] ?? null, key === 'minAvailable' ? 3 : 2, key === 'minAvailable' ? 2147483647 : 9999999999.99)
+    if (value !== undefined) params.set(key, value)
+  }
+  if (state.reservedOnly) params.set('reservedOnly', 'true')
   if (pageIndex > 0) params.set('page', String(pageIndex + 1))
   if (pageSize !== DEFAULT_PAGE_SIZE) params.set('pageSize', String(pageSize))
 
@@ -112,8 +130,8 @@ export function getSafeProductsReturnUrl(value: unknown, listPath: string, origi
   }
 }
 
-export function getProductsListScrollStorageKey(returnTo: string) {
-  return `${SCROLL_STORAGE_PREFIX}${encodeURIComponent(returnTo)}`
+export function getProductsListScrollStorageKey(returnTo: string, actorId = '', role = '') {
+  return `${SCROLL_STORAGE_PREFIX}${encodeURIComponent(actorId)}:${encodeURIComponent(role)}:${encodeURIComponent(returnTo)}`
 }
 
 export function parseProductsListScrollPosition(value: unknown) {
@@ -123,22 +141,22 @@ export function parseProductsListScrollPosition(value: unknown) {
 
 type ProductsScrollStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
-export function saveProductsListScroll(storage: ProductsScrollStorage | null, returnTo: string, position: number) {
+export function saveProductsListScroll(storage: ProductsScrollStorage | null, returnTo: string, position: number, actorId = '', role = '') {
   const scrollPosition = parseProductsListScrollPosition(position)
   if (!storage || scrollPosition === null) return
 
   try {
-    storage.setItem(getProductsListScrollStorageKey(returnTo), String(scrollPosition))
+    storage.setItem(getProductsListScrollStorageKey(returnTo, actorId, role), String(scrollPosition))
   } catch {
     // Scroll restoration is best-effort when session storage is unavailable.
   }
 }
 
-export function takeProductsListScroll(storage: ProductsScrollStorage | null, returnTo: string) {
+export function takeProductsListScroll(storage: ProductsScrollStorage | null, returnTo: string, actorId = '', role = '') {
   if (!storage) return null
 
   try {
-    const key = getProductsListScrollStorageKey(returnTo)
+    const key = getProductsListScrollStorageKey(returnTo, actorId, role)
     const position = parseProductsListScrollPosition(storage.getItem(key))
     storage.removeItem(key)
     return position
@@ -147,11 +165,11 @@ export function takeProductsListScroll(storage: ProductsScrollStorage | null, re
   }
 }
 
-export function clearProductsListScroll(storage: ProductsScrollStorage | null, returnTo: string) {
+export function clearProductsListScroll(storage: ProductsScrollStorage | null, returnTo: string, actorId = '', role = '') {
   if (!storage) return
 
   try {
-    storage.removeItem(getProductsListScrollStorageKey(returnTo))
+    storage.removeItem(getProductsListScrollStorageKey(returnTo, actorId, role))
   } catch {
     // A stale position is harmless if session storage is unavailable.
   }

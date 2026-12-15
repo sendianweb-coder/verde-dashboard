@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { AlertCircle, CheckCircle2, ImagePlus, Loader2, RotateCcw, X } from 'lucide-react'
-import { useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { toast } from 'sonner'
 
@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useCategories } from '@/hooks/useCategories'
 import { useUploadStagedInventoryImage } from '@/hooks/useInventoryWorkbook'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { useCreateProduct, useProducts } from '@/hooks/useProducts'
 import { getErrorMessage } from '@/lib/errors'
 import { parseOptionalNumberInput, validateProductImage } from '@/lib/productEdit'
@@ -19,6 +20,25 @@ import { createProductSchema, type CreateProductFormValues } from '@/lib/validat
 
 const POT_SIZE_OPTIONS = ['Up to 15 cm', '16–20 cm', '21–25 cm', '26–30 cm', '31–40 cm', '41 cm+']
 const HEIGHT_OPTIONS = ['Up to 30 cm', '31–60 cm', '61–90 cm', '91–120 cm', '121–150 cm', '151 cm+']
+const CREATE_PRODUCT_DEFAULTS: CreateProductFormValues = {
+  name: '', sku: '', categoryId: '', latinName: '', potSize: '', height: '', colorType: '', variety: '', grade: '',
+  supplierName: '', unitOfMeasure: 'Each', totalQuantity: 0, costPrice: null, regularPrice: 0, imageUrl: '', images: [],
+  substituteProductIds: [], published: true, featured: false, catalogVisibility: 'visible',
+}
+type SafeCreateProductDraft = Partial<Omit<CreateProductFormValues, 'imageUrl' | 'images' | 'substituteProductIds'>>
+const createProductTextFields = ['name', 'sku', 'categoryId', 'latinName', 'potSize', 'height', 'colorType', 'variety', 'grade', 'supplierName', 'unitOfMeasure'] as const
+
+function validateCreateProductDraft(value: unknown): SafeCreateProductDraft | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as Record<string, unknown>
+  const safe: Record<string, unknown> = {}
+  for (const field of createProductTextFields) if (typeof candidate[field] === 'string') safe[field] = candidate[field]
+  for (const field of ['totalQuantity', 'regularPrice'] as const) if (typeof candidate[field] === 'number' && Number.isFinite(candidate[field])) safe[field] = candidate[field]
+  if (candidate.costPrice === null || typeof candidate.costPrice === 'number' && Number.isFinite(candidate.costPrice)) safe.costPrice = candidate.costPrice
+  for (const field of ['published', 'featured'] as const) if (typeof candidate[field] === 'boolean') safe[field] = candidate[field]
+  if (candidate.catalogVisibility === 'visible' || candidate.catalogVisibility === 'hidden') safe.catalogVisibility = candidate.catalogVisibility
+  return Object.keys(safe).length ? safe as SafeCreateProductDraft : null
+}
 
 interface CreateProductDialogProps {
   onCreate?: () => void
@@ -117,7 +137,9 @@ function SelectedImagePreview({
 }
 
 export function CreateProductDialog({ onCreate, canEditPricing = true, children }: CreateProductDialogProps) {
-  const [open, setOpen] = useState(false)
+  const [draft, setDraft, clearDraft, draftRestored] = usePageSessionState<SafeCreateProductDraft | null>('product-create-draft', null, true, validateCreateProductDraft)
+  const [open, setOpen] = useState(draftRestored && Boolean(draft))
+  const draftApplied = useRef(false)
   const [selectedImages, setSelectedImages] = useState<SelectedImage[]>([])
   const [newImageUrl, setNewImageUrl] = useState('')
   const [imageError, setImageError] = useState<string | null>(null)
@@ -136,29 +158,30 @@ export function CreateProductDialog({ onCreate, canEditPricing = true, children 
     formState: { errors },
   } = useForm<CreateProductFormValues>({
     resolver: zodResolver(createProductSchema),
-    defaultValues: {
-      name: '',
-      sku: '',
-      categoryId: '',
-      latinName: '',
-      potSize: '',
-      height: '',
-      colorType: '',
-      variety: '',
-      grade: '',
-      supplierName: '',
-      unitOfMeasure: 'Each',
-      totalQuantity: 0,
-      costPrice: null,
-      regularPrice: 0,
-      imageUrl: '',
-      images: [],
-      substituteProductIds: [],
-      published: true,
-      featured: false,
-      catalogVisibility: 'visible',
-    },
+    defaultValues: CREATE_PRODUCT_DEFAULTS,
   })
+  const watchedDraftValues = useWatch({ control })
+
+  useEffect(() => {
+    if (!draftRestored || !draft || draftApplied.current) return
+    const safeDraft = canEditPricing ? draft : { ...draft, totalQuantity: undefined, costPrice: undefined, regularPrice: undefined }
+    reset({ ...CREATE_PRODUCT_DEFAULTS, ...safeDraft }, { keepDefaultValues: true })
+    draftApplied.current = true
+  }, [canEditPricing, draft, draftRestored, reset])
+
+  useEffect(() => {
+    if (!open) return
+    const safe = validateCreateProductDraft(watchedDraftValues)
+    const draftValues = safe && !canEditPricing
+      ? Object.fromEntries(Object.entries(safe).filter(([field]) => !['totalQuantity', 'costPrice', 'regularPrice'].includes(field))) as SafeCreateProductDraft
+      : safe
+    const hasChanges = draftValues && Object.entries(draftValues).some(([field, value]) => !Object.is(value, CREATE_PRODUCT_DEFAULTS[field as keyof CreateProductFormValues]))
+    if (!hasChanges) {
+      if (draft !== null) clearDraft()
+      return
+    }
+    if (JSON.stringify(draft) !== JSON.stringify(draftValues)) setDraft(draftValues)
+  }, [canEditPricing, clearDraft, draft, open, setDraft, watchedDraftValues])
 
   const categoryId = useWatch({ control, name: 'categoryId' }) ?? ''
   const imageUrls = useWatch({ control, name: 'images' }) ?? []
@@ -222,8 +245,9 @@ export function CreateProductDialog({ onCreate, canEditPricing = true, children 
 
   const closeDialog = () => {
     if (isBusy) return
-    setOpen(false)
     resetDialog()
+    clearDraft()
+    setOpen(false)
   }
 
   const addImageUrl = () => {
@@ -309,8 +333,9 @@ export function CreateProductDialog({ onCreate, canEditPricing = true, children 
       })
 
       toast.success('Product created.')
-      setOpen(false)
       resetDialog()
+      clearDraft()
+      setOpen(false)
       onCreate?.()
     } catch (error) {
       toast.error(getErrorMessage(error, { context: 'create' }))

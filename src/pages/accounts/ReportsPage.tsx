@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Badge } from '@/components/ui/badge'
@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useProfitAndLoss, useTrialBalance } from '@/hooks/useAccounts'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { useRuntimeSettings } from '@/hooks/useSettings'
 import { accountingDateRange } from '@/lib/accountingDates'
 import { decimalsEqual, formatDecimal } from '@/lib/accountsDecimal'
@@ -18,14 +19,20 @@ const endOfDay = (date: Date) => new Date(Date.UTC(date.getUTCFullYear(), date.g
 
 type ReportTab = 'profit-and-loss' | 'trial-balance'
 
+const DEFAULT_REPORTS_BROWSE = { tab: 'profit-and-loss' as ReportTab, from: '', to: '', projectId: '' }
+const validateReportsBrowse = (value: unknown) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as typeof DEFAULT_REPORTS_BROWSE
+  return (candidate.tab === 'profit-and-loss' || candidate.tab === 'trial-balance') && typeof candidate.from === 'string' && typeof candidate.to === 'string' && typeof candidate.projectId === 'string' ? candidate : null
+}
+
 export function AccountsReportsPage() {
-  const [tab, setTab] = useState<ReportTab>('profit-and-loss')
+  const today = useMemo(() => endOfDay(new Date()), [])
+  const initialBrowse = useMemo(() => ({ ...DEFAULT_REPORTS_BROWSE, from: toDateInput(startOfMonth(today)), to: toDateInput(today) }), [today])
+  const [browse, setBrowse] = usePageSessionState('accounts-reports-browse', initialBrowse, true, validateReportsBrowse)
+  const { tab, from, to, projectId } = browse
   const runtime = useRuntimeSettings()
   const timezone = runtime.data?.accounting?.timezone ?? 'UTC'
-  const today = useMemo(() => endOfDay(new Date()), [])
-  const [from, setFrom] = useState(toDateInput(startOfMonth(today)))
-  const [to, setTo] = useState(toDateInput(today))
-  const [projectId, setProjectId] = useState('')
 
   const range = useMemo(() => {
     try { return { ...accountingDateRange(from, to, timezone), ...(projectId.trim() ? { projectId: projectId.trim() } : {}) } }
@@ -49,7 +56,7 @@ export function AccountsReportsPage() {
             type="button"
             role="tab"
             aria-selected={tab === 'profit-and-loss'}
-            onClick={() => setTab('profit-and-loss')}
+            onClick={() => setBrowse((current) => ({ ...current, tab: 'profit-and-loss' }))}
             className={`rounded-md px-3 py-1.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 ${tab === 'profit-and-loss' ? 'bg-brand-600 text-text-inverse' : 'text-text-secondary hover:text-text-primary'}`}
           >
             Profit &amp; Loss
@@ -58,7 +65,7 @@ export function AccountsReportsPage() {
             type="button"
             role="tab"
             aria-selected={tab === 'trial-balance'}
-            onClick={() => setTab('trial-balance')}
+            onClick={() => setBrowse((current) => ({ ...current, tab: 'trial-balance' }))}
             className={`rounded-md px-3 py-1.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 ${tab === 'trial-balance' ? 'bg-brand-600 text-text-inverse' : 'text-text-secondary hover:text-text-primary'}`}
           >
             Trial Balance
@@ -67,15 +74,15 @@ export function AccountsReportsPage() {
 
         <label className="grid gap-1 text-sm">
           <span className="text-text-secondary">From</span>
-          <Input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
+          <Input type="date" value={from} onChange={(event) => setBrowse((current) => ({ ...current, from: event.target.value }))} />
         </label>
         <label className="grid gap-1 text-sm">
           <span className="text-text-secondary">To</span>
-          <Input type="date" value={to} onChange={(event) => setTo(event.target.value)} />
+          <Input type="date" value={to} onChange={(event) => setBrowse((current) => ({ ...current, to: event.target.value }))} />
         </label>
         <label className="grid gap-1 text-sm">
           <span className="text-text-secondary">Project (optional)</span>
-          <Input value={projectId} onChange={(event) => setProjectId(event.target.value)} placeholder="Project reference" />
+          <Input value={projectId} onChange={(event) => setBrowse((current) => ({ ...current, projectId: event.target.value }))} placeholder="Project reference" />
         </label>
         <Button type="button" variant="secondary" disabled={!range} onClick={() => void activeQuery.refetch()}>Refresh</Button>
       </div>

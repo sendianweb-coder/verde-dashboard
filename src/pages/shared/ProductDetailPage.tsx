@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useAdjustStock, useProduct, useProductMovements } from '@/hooks/useProducts'
 import { getErrorMessage } from '@/lib/errors'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { getSafeProductsReturnUrl } from '@/lib/productsListState'
 import { hasAdminPowers } from '@/lib/roles'
 import { filterMovements, movementsCsv, stockAdjustmentError, stockAllocation, type MovementFilter } from '@/lib/productDetail/helpers'
@@ -86,7 +87,11 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
   const returnTo = getSafeProductsReturnUrl(navigationState?.returnTo, backPath, window.location.origin)
   const hasSafeReturnContext = navigationState?.fromProductsList === true && navigationState.returnTo === returnTo
   const role = useAuthStore((state) => state.user?.role)
-  const [delta, setDelta] = useState('')
+  const [adjustDraft, setAdjustDraft, clearAdjustDraft] = usePageSessionState(`product-stock-adjust:${id}`, { delta: '', note: '' }, true, (value) => value && typeof value === 'object' && !Array.isArray(value) && typeof (value as { delta?: unknown }).delta === 'string' && typeof (value as { note?: unknown }).note === 'string' ? { delta: (value as { delta: string }).delta, note: (value as { note: string }).note } : null)
+  const delta = adjustDraft.delta
+  const note = adjustDraft.note
+  const setDelta = (value: string) => setAdjustDraft((current) => ({ ...current, delta: value }))
+  const setNote = (value: string) => setAdjustDraft((current) => ({ ...current, note: value }))
   const [imageOpen, setImageOpen] = useState(false)
   const [zoom, setZoom] = useState(ZOOM_MIN)
   const [adjustOpen, setAdjustOpen] = useState(false)
@@ -103,12 +108,24 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
     }
   }, [zoom, imageOpen])
   const [adjustError, setAdjustError] = useState<string | null>(null)
-  const [tab, setTab] = useState('overview')
-  const [search, setSearch] = useState('')
-  const [pageIndex, setPageIndex] = useState(0)
-  const [sorting, setSorting] = useState<SortingState>([{ id: 'createdAt', desc: true }])
-  const [movementFilter, setMovementFilter] = useState<MovementFilter>('all')
-  const [note, setNote] = useState('')
+  const [browse, setBrowse] = usePageSessionState(`product-detail-browse:${id}`, { tab: 'overview', search: '', pageIndex: 0, sorting: [{ id: 'createdAt', desc: true }] as SortingState, movementFilter: 'all' as MovementFilter }, true, (value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+    const candidate = value as { tab?: unknown; search?: unknown; pageIndex?: unknown; sorting?: unknown; movementFilter?: unknown }
+    if (typeof candidate.search !== 'string' || !Number.isSafeInteger(candidate.pageIndex) || (candidate.pageIndex as number) < 0) return null
+    const tabs = ['overview', 'specifications', 'pricing', 'activity', 'requests']
+    const sorting = Array.isArray(candidate.sorting) ? candidate.sorting.filter((item): item is { id: string; desc: boolean } => Boolean(item) && typeof item === 'object' && ['type', 'actor', 'delta', 'note', 'referenceId', 'createdAt'].includes(String((item as { id?: unknown }).id)) && typeof (item as { desc?: unknown }).desc === 'boolean') : [{ id: 'createdAt', desc: true }]
+    return { tab: tabs.includes(String(candidate.tab)) ? String(candidate.tab) : 'overview', search: candidate.search, pageIndex: candidate.pageIndex as number, sorting, movementFilter: ['all', 'in', 'out', 'zero'].includes(String(candidate.movementFilter)) ? candidate.movementFilter as MovementFilter : 'all' }
+  })
+  const tab = browse.tab
+  const search = browse.search
+  const pageIndex = browse.pageIndex
+  const sorting = browse.sorting
+  const movementFilter = browse.movementFilter
+  const setTab = (value: string) => setBrowse((current) => ({ ...current, tab: value }))
+  const setSearch = (value: string) => setBrowse((current) => ({ ...current, search: value, pageIndex: 0 }))
+  const setPageIndex = (value: number) => setBrowse((current) => ({ ...current, pageIndex: value }))
+  const setSorting = (value: SortingState | ((old: SortingState) => SortingState)) => setBrowse((current) => ({ ...current, sorting: typeof value === 'function' ? value(current.sorting) : value }))
+  const setMovementFilter = (value: MovementFilter) => setBrowse((current) => ({ ...current, movementFilter: value, pageIndex: 0 }))
   const [editProductId, setEditProductId] = useState<string | null>(null)
   const [costingOpen, setCostingOpen] = useState(false)
 
@@ -219,9 +236,8 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
       })
 
       toast.success('Stock adjusted successfully')
+      clearAdjustDraft()
       setAdjustOpen(false)
-      setDelta('')
-      setNote('')
     } catch (error) {
       setAdjustError(getErrorMessage(error, { context: 'stock' }))
     }
@@ -332,7 +348,7 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
         </DialogContent>
       </Dialog> : null}
 
-      {showStockAdjustment ? <Dialog open={adjustOpen} onOpenChange={(open) => { if (!adjustStockMutation.isPending) setAdjustOpen(open) }}>
+      {showStockAdjustment ? <Dialog open={adjustOpen} onOpenChange={(open) => { if (!adjustStockMutation.isPending) { setAdjustOpen(open); if (!open) clearAdjustDraft() } }}>
         <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto motion-reduce:animate-none" onCloseAutoFocus={(event) => { event.preventDefault(); adjustTriggerRef.current?.focus() }}>
           <DialogHeader><DialogTitle>Adjust stock</DialogTitle><DialogDescription>Record an increase or decrease for {product.name}. Changes update live inventory.</DialogDescription></DialogHeader>
           <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void handleAdjustStock() }}>
@@ -340,7 +356,7 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
             <div className="space-y-2"><label htmlFor="stock-note" className="text-sm font-medium">Adjustment note (required)</label><Input id="stock-note" required value={note} onChange={(event) => { setNote(event.target.value); setAdjustError(null) }} disabled={adjustStockMutation.isPending} /></div>
             <p className="rounded-lg bg-surface p-3 text-sm tabular-nums">New total quantity: <strong>{delta.trim() && Number.isFinite(Number(delta)) ? subtractQuantities(product.totalQuantity, -Number(delta)) : product.totalQuantity}</strong><span className="ml-2 text-text-secondary">({product.reservedQuantity} reserved)</span></p>
             <p id="stock-adjustment-feedback" aria-live="polite" className="text-sm text-text-secondary">{adjustError ?? validationError ?? 'Ready to apply adjustment.'}</p>
-            <DialogFooter><Button type="button" variant="outline" disabled={adjustStockMutation.isPending} onClick={() => setAdjustOpen(false)}>Cancel</Button><Button type="submit" disabled={adjustStockMutation.isPending || Boolean(validationError)}>{adjustStockMutation.isPending ? 'Saving…' : 'Apply adjustment'}</Button></DialogFooter>
+            <DialogFooter><Button type="button" variant="outline" disabled={adjustStockMutation.isPending} onClick={() => { clearAdjustDraft(); setAdjustOpen(false) }}>Cancel</Button><Button type="submit" disabled={adjustStockMutation.isPending || Boolean(validationError)}>{adjustStockMutation.isPending ? 'Saving…' : 'Apply adjustment'}</Button></DialogFooter>
           </form>
         </DialogContent>
       </Dialog> : null}
@@ -350,6 +366,7 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
 
       <section id="product-movement-history" className="scroll-mt-5">
         <DataTable
+          persistBrowsing={false}
           title="Movement history"
           description="Stock changes and their audit trail."
           data={movements}

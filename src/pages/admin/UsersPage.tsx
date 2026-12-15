@@ -1,7 +1,7 @@
 import type { ColumnDef } from '@tanstack/react-table'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Calendar, CircleDot, Eye, EyeOff, Filter, KeyRound, MoreHorizontal, Trash2 } from 'lucide-react'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { useCreateUser, useDeleteUser, useResetUserPassword, useUsers } from '@/hooks/useUsers'
+import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { getErrorMessage } from '@/lib/errors'
 import { assignableRoles, isSuperAdmin } from '@/lib/roles'
 import { cn } from '@/lib/utils'
@@ -39,6 +40,20 @@ import type { User } from '@/types/user'
 
 type UserStatusFilter = 'all' | 'active' | 'inactive'
 type UserDateFilter = 'all' | 'today' | 'yesterday' | 'last7days' | 'last30days'
+type UserListBrowse = { roleFilter: 'all' | User['role']; statusFilter: UserStatusFilter; dateFilter: UserDateFilter }
+type SafeCreateUserDraft = Pick<CreateUserFormValues, 'name' | 'email' | 'role'>
+const EMPTY_USER_LIST_BROWSE: UserListBrowse = { roleFilter: 'all', statusFilter: 'all', dateFilter: 'all' }
+const EMPTY_SAFE_USER_DRAFT: SafeCreateUserDraft = { name: '', email: '', role: 'EMPLOYEE' }
+const validateUserListBrowse = (value: unknown): UserListBrowse | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as UserListBrowse
+  return (candidate.roleFilter === 'all' || Object.hasOwn(roleLabels, candidate.roleFilter)) && ['all', 'active', 'inactive'].includes(candidate.statusFilter) && ['all', 'today', 'yesterday', 'last7days', 'last30days'].includes(candidate.dateFilter) ? candidate : null
+}
+const validateSafeUserDraft = (value: unknown): SafeCreateUserDraft | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as SafeCreateUserDraft
+  return typeof candidate.name === 'string' && typeof candidate.email === 'string' && Object.hasOwn(roleLabels, candidate.role) ? candidate : null
+}
 
 const roleLabels: Record<User['role'], string> = {
   SUPER_ADMIN: 'Super Admin',
@@ -153,12 +168,16 @@ function isWithinDateFilter(value: string, filter: UserDateFilter) {
 
 export function AdminUsersPage() {
   const navigate = useNavigate()
-  const [isCreateUserOpen, setIsCreateUserOpen] = useState(false)
+  const [userBrowse, setUserBrowse] = usePageSessionState('admin-users-browse', EMPTY_USER_LIST_BROWSE, true, validateUserListBrowse)
+  const { roleFilter, statusFilter, dateFilter } = userBrowse
+  const setRoleFilter = (roleFilter: UserListBrowse['roleFilter']) => setUserBrowse((current) => ({ ...current, roleFilter }))
+  const setStatusFilter = (statusFilter: UserStatusFilter) => setUserBrowse((current) => ({ ...current, statusFilter }))
+  const setDateFilter = (dateFilter: UserDateFilter) => setUserBrowse((current) => ({ ...current, dateFilter }))
+  const [createDraft, setCreateDraft, clearCreateDraft, createDraftRestored] = usePageSessionState('admin-create-user-draft', EMPTY_SAFE_USER_DRAFT, true, validateSafeUserDraft)
+  const createDraftHydrated = useRef(false)
+  const [isCreateUserOpen, setIsCreateUserOpen] = useState(createDraftRestored && Boolean(createDraft.name || createDraft.email || createDraft.role !== 'EMPLOYEE'))
   const [userPendingDeletion, setUserPendingDeletion] = useState<User | null>(null)
   const [userPendingPasswordReset, setUserPendingPasswordReset] = useState<User | null>(null)
-  const [roleFilter, setRoleFilter] = useState<'all' | User['role']>('all')
-  const [statusFilter, setStatusFilter] = useState<UserStatusFilter>('all')
-  const [dateFilter, setDateFilter] = useState<UserDateFilter>('all')
   const [showPassword, setShowPassword] = useState(false)
   const [showResetPassword, setShowResetPassword] = useState(false)
   const [showResetPasswordConfirm, setShowResetPasswordConfirm] = useState(false)
@@ -176,6 +195,7 @@ export function AdminUsersPage() {
     register,
     handleSubmit,
     reset: resetCreateUserForm,
+    watch: watchCreateUserForm,
     formState: { errors },
   } = useForm<CreateUserFormValues>({
     resolver: zodResolver(createUserSchema),
@@ -199,6 +219,22 @@ export function AdminUsersPage() {
       confirmPassword: '',
     },
   })
+
+  useEffect(() => {
+    if (!createDraftHydrated.current) {
+      if (createDraftRestored) {
+        resetCreateUserForm({ ...createDraft, password: '' })
+        if (createDraft.name || createDraft.email || createDraft.role !== 'EMPLOYEE') setIsCreateUserOpen(true)
+      }
+      createDraftHydrated.current = true
+    }
+  }, [createDraft, createDraftRestored, resetCreateUserForm])
+
+  useEffect(() => {
+    if (!createDraftHydrated.current) return
+    const subscription = watchCreateUserForm((values) => setCreateDraft({ name: values.name ?? '', email: values.email ?? '', role: values.role ?? 'EMPLOYEE' }))
+    return () => subscription.unsubscribe()
+  }, [setCreateDraft, watchCreateUserForm])
 
   const filteredUsers = useMemo(() => {
     const users = usersQuery.data ?? []
@@ -326,6 +362,7 @@ export function AdminUsersPage() {
     try {
       await createUserMutation.mutateAsync(values)
       toast.success('User created successfully')
+      clearCreateDraft()
       setIsCreateUserOpen(false)
       resetCreateUserForm()
     } catch (error) {
@@ -542,6 +579,7 @@ export function AdminUsersPage() {
         onOpenChange={(nextOpen) => {
           setIsCreateUserOpen(nextOpen)
           if (!nextOpen) {
+            clearCreateDraft()
             setShowPassword(false)
             resetCreateUserForm()
           }
