@@ -20,10 +20,12 @@ export function getSortableColumnIds(columns: readonly ColumnIdentity[]) {
 export function sanitizeTableSorting(value: unknown, sortableIds: ReadonlySet<string>): SortingState {
   if (!Array.isArray(value)) return []
   const seen = new Set<string>()
-  return value.filter((item): item is { id: string; desc: boolean } => {
+  const sorting = value.filter((item): item is { id: string; desc: boolean } => {
     if (!item || typeof item !== 'object' || typeof item.id !== 'string' || typeof item.desc !== 'boolean') return false
     if (!sortableIds.has(item.id) || seen.has(item.id)) return false
     seen.add(item.id)
     return true
   })
+  // TanStack treats a new sorting reference as a change and queues a page reset.
+  return sorting.length === value.length ? value as SortingState : sorting
 }
