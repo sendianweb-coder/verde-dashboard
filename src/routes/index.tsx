@@ -17,6 +17,7 @@ import { AdminUsersPage } from '@/pages/admin/UsersPage'
 import { EmployeeDashboardPage } from '@/pages/employee/DashboardPage'
 import { EmployeeOrdersPage } from '@/pages/employee/OrdersPage'
 import { EmployeeNewRequestPage } from '@/pages/employee/NewRequestPage'
+import { EmployeeProductDetailPage } from '@/pages/employee/ProductDetailPage'
 import { EmployeeProjectDetailPage } from '@/pages/employee/ProjectDetailPage'
 import { EmployeeProjectsPage } from '@/pages/employee/ProjectsPage'
 import { EmployeeRequestDetailPage } from '@/pages/employee/RequestDetailPage'
@@ -136,6 +137,7 @@ export const router = createBrowserRouter([
               { path: '/employee/projects', element: <EmployeeProjectsPage /> },
               { path: '/employee/projects/:id', element: <EmployeeProjectDetailPage /> },
               { path: '/employee/requests/new', element: <EmployeeNewRequestPage /> },
+              { path: '/employee/products/:id', element: <EmployeeProductDetailPage /> },
               { path: '/employee/requests', element: <EmployeeRequestsPage /> },
               { path: '/employee/requests/:id', element: <EmployeeRequestDetailPage /> },
               { path: '/employee/orders', element: <EmployeeOrdersPage /> },

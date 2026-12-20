@@ -15,11 +15,12 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useCategories } from '@/hooks/useCategories'
-import { usePaginatedProducts } from '@/hooks/useProducts'
+import { usePaginatedProducts, useProducts } from '@/hooks/useProducts'
 import { useCreateProject } from '@/hooks/useProjects'
 import { useCreateRequest } from '@/hooks/useRequests'
 import { getErrorMessage } from '@/lib/errors'
 import { clampRequestQuantity, MIN_QUANTITY } from '@/lib/quantity'
+import { validateEmployeeRequestDraft, type EmployeeRequestDraft } from '@/lib/employeeRequestDraft'
 import { stockFilterLabels, type ProductStockFilter } from '@/lib/requestCatalog'
 import { createRequestSchema, type CreateRequestFormValues } from '@/lib/validators'
 import { usePageSessionState } from '@/hooks/usePageSessionState'
@@ -29,28 +30,12 @@ const PRODUCT_PAGE_SIZE = 12
 const EMPTY_PRODUCTS: Product[] = []
 const EMPTY_REQUEST_ITEMS: CreateRequestFormValues['items'] = []
 
-type EmployeeRequestDraft = {
-  form: CreateRequestFormValues
-  selectedProject: { id: string; name: string } | null
-  selectedProducts: RequestTrayProduct[]
-  browse: { search: string; categoryFilter: string; stockFilter: ProductStockFilter; pageIndex: number }
-  newProject: { name: string; description: string; open: boolean }
-}
-
-function validateEmployeeRequestDraft(value: unknown): EmployeeRequestDraft | null {
-  if (!value || typeof value !== 'object') return null
-  const draft = value as Partial<EmployeeRequestDraft>
-  if (!draft.form || typeof draft.form.projectId !== 'string' || typeof draft.form.notes !== 'string' || !Array.isArray(draft.form.items)) return null
-  if (!draft.browse || typeof draft.browse.search !== 'string' || typeof draft.browse.categoryFilter !== 'string' || !['all', 'in-stock', 'low-stock', 'out-of-stock'].includes(draft.browse.stockFilter) || !Number.isSafeInteger(draft.browse.pageIndex) || draft.browse.pageIndex < 0) return null
-  return draft as EmployeeRequestDraft
-}
-
 export function EmployeeNewRequestPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const [searchParams] = useSearchParams()
   const searchParam = searchParams.get('search')?.trim() ?? ''
-  const [draft, setDraft, clearDraft] = usePageSessionState<EmployeeRequestDraft | null>('employee-new-request', null, true, validateEmployeeRequestDraft)
+  const [draft, setDraft, clearDraft, draftRestored] = usePageSessionState<EmployeeRequestDraft | null>('employee-new-request', null, true, validateEmployeeRequestDraft)
   const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(draft?.newProject.open ?? false)
   const [newProjectName, setNewProjectName] = useState(draft?.newProject.name ?? '')
   const [newProjectDescription, setNewProjectDescription] = useState(draft?.newProject.description ?? '')
@@ -91,6 +76,7 @@ export function EmployeeNewRequestPage() {
     [categoryFilter, deferredSearch, pageIndex, stockFilter],
   )
   const productsQuery = usePaginatedProducts(productParams)
+  const restoredProductsQuery = useProducts(undefined, { enabled: draftRestored && Boolean(draft?.form.items.length) })
 
   const {
     control,
@@ -112,6 +98,7 @@ export function EmployeeNewRequestPage() {
   const totalProducts = productsQuery.data?.pagination.total ?? 0
   const pageCount = Math.max(1, Math.ceil(totalProducts / PRODUCT_PAGE_SIZE))
   const watchedItems = watchedItemsValue ?? EMPTY_REQUEST_ITEMS
+  const draftItems = draft?.form.items ?? EMPTY_REQUEST_ITEMS
   const selectedProductIds = useMemo(() => new Set(watchedItems.map((item) => item.productId)), [watchedItems])
   const hasActiveFilters = categoryFilter !== 'all' || stockFilter !== 'all'
 
@@ -131,15 +118,26 @@ export function EmployeeNewRequestPage() {
     products.forEach((product) => {
       productMap.set(product.id, product)
     })
+    restoredProductsQuery.data?.forEach((product) => productMap.set(product.id, product))
+    if (draftRestored && restoredProductsQuery.isSuccess) {
+      const refreshedProductIds = new Set(restoredProductsQuery.data.map((product) => product.id))
+      for (const item of draftItems) {
+        if (!refreshedProductIds.has(item.productId)) productMap.set(item.productId, {
+          id: item.productId, sku: '', name: 'Unavailable product', imageUrl: null, unitOfMeasure: null, price: null,
+          category: null, totalQuantity: 0, reservedQuantity: 0, availableQuantity: 0, stockStatus: null, isActive: false, published: false,
+        })
+      }
+    }
 
     return productMap
-  }, [products, selectedProductsById])
+  }, [draftItems, draftRestored, products, restoredProductsQuery.data, restoredProductsQuery.isSuccess, selectedProductsById])
 
   const hasStockConflict = watchedItems.some((item) => {
-    const availableQuantity = allKnownProducts.get(item.productId)?.availableQuantity ?? item.availableQuantity ?? 0
-    return item.quantity > availableQuantity
+    const product = allKnownProducts.get(item.productId)
+    return !product?.isActive || (product.availableQuantity ?? item.availableQuantity ?? 0) < item.quantity
   })
-  const canSubmit = Boolean(watchedProjectId) && watchedItems.length > 0 && !hasStockConflict
+  const needsProductRefresh = draftRestored && draftItems.length > 0
+  const canSubmit = Boolean(watchedProjectId) && watchedItems.length > 0 && !hasStockConflict && (!needsProductRefresh || restoredProductsQuery.isSuccess)
 
   if (categoriesQuery.isLoading) {
     return <PageSkeleton />
@@ -614,6 +612,7 @@ export function EmployeeNewRequestPage() {
             highlightedProductId={highlightedProductId}
             onRemove={removeProduct}
           />
+          {needsProductRefresh && !restoredProductsQuery.isSuccess ? <p role="status" className="mt-2 text-xs text-text-secondary">Refreshing selected products before this draft can be submitted.</p> : null}
           {errors.items?.message ? <p className="mt-2 text-xs text-error">{errors.items.message}</p> : null}
         </div>
 

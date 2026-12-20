@@ -27,6 +27,10 @@ await api.getProjects()
 assert.equal(requests.at(-1)[1]?.params?.includeInactive, undefined)
 await api.getProjects({ includeInactive: true })
 assert.equal(requests.at(-1)[1]?.params?.includeInactive, true, 'Management listing must opt into inactive records')
+const controller = new AbortController()
+await api.getProjectOptions({ search: 'Example', limit: 20, offset: 20 }, controller.signal)
+assert.deepEqual(plain(requests.at(-1)[1]?.params), { search: 'Example', limit: 20, offset: 20 })
+assert.equal(requests.at(-1)[1]?.signal, controller.signal, 'Paginated option searches must be abortable for stale-response safety')
 
 const client = new QueryClient()
 const hooks = load('../hooks/useProjects.ts', {

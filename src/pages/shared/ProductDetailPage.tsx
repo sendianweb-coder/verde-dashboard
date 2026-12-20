@@ -78,7 +78,7 @@ function getProductAttributes(product: Product) {
   ].map((attribute) => ({ ...attribute, value: detailValue(attribute.value) }))
 }
 
-export function ProductDetailPage({ backPath, requestPath, showStockAdjustment = false, canEdit = false, canEditCosting = false }: ProductDetailPageProps) {
+export function ProductDetailPage({ backPath, requestPath, showStockAdjustment = false, canEdit: allowEdit = false, canEditCosting: allowEditCosting = false }: ProductDetailPageProps) {
   const { id = '' } = useParams()
   const location = useLocation()
   const navigationState = location.state && typeof location.state === 'object'
@@ -180,6 +180,8 @@ export function ProductDetailPage({ backPath, requestPath, showStockAdjustment =
     return <EmptyState title="Product not found" description="The selected product could not be loaded." />
   }
 
+  const canEdit = allowEdit && product.isActive
+  const canEditCosting = allowEditCosting && product.isActive
   const attributes = getProductAttributes(product)
   const publishingDetails = [
     { label: 'Regular price', value: formatPrice(product.regularPrice) },

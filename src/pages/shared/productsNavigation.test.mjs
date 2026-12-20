@@ -16,4 +16,7 @@ assert.match(productDetailPage, /navigationState\?\.fromProductsList === true &&
 assert.match(productDetailPage, /state=\{hasSafeReturnContext \? \{ restoreProductsScroll: true \} : undefined\}/, 'Only a validated list return restores scroll')
 assert.match(productDetailPage, /to=\{returnTo\}/, 'The Products breadcrumb must use the safe originating list URL')
 
+assert.match(productDetailPage, /const canEdit = allowEdit && product\.isActive/, 'Inactive historical product details must not expose unavailable catalog editing')
+assert.match(productDetailPage, /const canEditCosting = allowEditCosting && product\.isActive/, 'Inactive historical product details must not expose unavailable costing editing')
+
 console.log('Products list navigation checks passed')

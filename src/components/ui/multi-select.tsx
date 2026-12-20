@@ -5,6 +5,7 @@ import { Command as CommandPrimitive, useCommandState } from 'cmdk'
 import { XIcon } from 'lucide-react'
 
 import { Command, CommandGroup, CommandItem, CommandList } from '@/components/ui/command'
+import { mergeUniqueOptions } from '@/lib/optionPages'
 import { cn } from '@/lib/utils'
 
 export interface Option {
@@ -28,6 +29,9 @@ interface MultipleSelectorProps {
   delay?: number
   triggerSearchOnFocus?: boolean
   onSearch?: (value: string) => Promise<Option[]>
+  onLoadMore?: () => Promise<Option[]>
+  hasMore?: boolean
+  loadMoreLabel?: string
   onSearchSync?: (value: string) => Option[]
   onChange?: (options: Option[]) => void
   maxSelected?: number
@@ -95,6 +99,9 @@ const MultipleSelector = React.forwardRef<MultipleSelectorRef, MultipleSelectorP
     options: controlledOptions,
     delay,
     onSearch,
+    onLoadMore,
+    hasMore = false,
+    loadMoreLabel = 'Load more',
     onSearchSync,
     loadingIndicator,
     emptyIndicator,
@@ -120,7 +127,11 @@ const MultipleSelector = React.forwardRef<MultipleSelectorRef, MultipleSelectorP
   const [open, setOpen] = React.useState(false)
   const [onScrollbar, setOnScrollbar] = React.useState(false)
   const [isLoading, setIsLoading] = React.useState(false)
+  const [isLoadingMore, setIsLoadingMore] = React.useState(false)
+  const [loadMoreError, setLoadMoreError] = React.useState(false)
   const [hasSearchError, setHasSearchError] = React.useState(false)
+  const searchGenerationRef = React.useRef(0)
+  const latestInputRef = React.useRef('')
   const [uncontrolledSelected, setUncontrolledSelected] = React.useState<Option[]>(value ?? [])
   const [searchedOptions, setSearchedOptions] = React.useState<Option[] | null>(null)
   const [inputValue, setInputValue] = React.useState('')
@@ -151,6 +162,7 @@ const MultipleSelector = React.forwardRef<MultipleSelectorRef, MultipleSelectorP
         onMaxSelected?.(maxSelected)
         return
       }
+      latestInputRef.current = ''
       setInputValue('')
       updateSelected([...selected, option])
     },
@@ -199,32 +211,57 @@ const MultipleSelector = React.forwardRef<MultipleSelectorRef, MultipleSelectorP
   }, [debouncedSearchTerm, onSearchSync, open, triggerSearchOnFocus])
 
   React.useEffect(() => {
-    if (!open || !onSearch || (!triggerSearchOnFocus && !debouncedSearchTerm)) return
+    if (!open || !onSearch || inputValue !== debouncedSearchTerm || (!triggerSearchOnFocus && !debouncedSearchTerm)) return
 
     let cancelled = false
+    const term = debouncedSearchTerm
+    searchGenerationRef.current += 1
+    setIsLoading(true)
+    setIsLoadingMore(false)
+    setLoadMoreError(false)
+    setHasSearchError(false)
+    const isCurrentInput = () => latestInputRef.current.trim() === term.trim()
     const search = async () => {
-      setIsLoading(true)
-      setHasSearchError(false)
       try {
-        const results = await onSearch(debouncedSearchTerm)
-        if (!cancelled) setSearchedOptions(results)
+        const results = await onSearch(term)
+        if (!cancelled && isCurrentInput()) setSearchedOptions(results)
       } catch {
-        if (!cancelled) setHasSearchError(true)
+        if (!cancelled && isCurrentInput()) setHasSearchError(true)
       } finally {
-        if (!cancelled) setIsLoading(false)
+        if (!cancelled && isCurrentInput()) setIsLoading(false)
       }
     }
     void search()
     return () => {
       cancelled = true
+      searchGenerationRef.current += 1
     }
-  }, [debouncedSearchTerm, onSearch, open, triggerSearchOnFocus])
+  }, [debouncedSearchTerm, inputValue, onSearch, open, triggerSearchOnFocus])
+
+  const loadMore = async () => {
+    if (!onLoadMore || isLoadingMore) return
+    const generation = searchGenerationRef.current
+    setIsLoadingMore(true)
+    setLoadMoreError(false)
+    try {
+      const results = await onLoadMore()
+      if (generation !== searchGenerationRef.current) return
+      setSearchedOptions((current) => mergeUniqueOptions(current ?? [], results))
+    } catch {
+      if (generation === searchGenerationRef.current) setLoadMoreError(true)
+    } finally {
+      if (generation === searchGenerationRef.current) setIsLoadingMore(false)
+    }
+  }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if ((event.key === 'Delete' || event.key === 'Backspace') && inputRef.current?.value === '' && selected.length > 0) {
       unselect(selected.at(-1)!)
     }
-    if (event.key === 'Escape') inputRef.current?.blur()
+    if (event.key === 'Escape') {
+      setOpen(false)
+      inputRef.current?.blur()
+    }
   }
 
   const creatableItem =
@@ -252,6 +289,10 @@ const MultipleSelector = React.forwardRef<MultipleSelectorRef, MultipleSelectorP
     <Command
       ref={dropdownRef}
       {...commandProps}
+      onBlur={(event) => {
+        if (!onScrollbar && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+        commandProps?.onBlur?.(event)
+      }}
       onKeyDown={(event) => {
         handleKeyDown(event)
         commandProps?.onKeyDown?.(event)
@@ -309,11 +350,18 @@ const MultipleSelector = React.forwardRef<MultipleSelectorRef, MultipleSelectorP
             value={inputValue}
             disabled={disabled}
             onValueChange={(nextValue) => {
+              latestInputRef.current = nextValue
               setInputValue(nextValue)
+              if (onSearch) {
+                searchGenerationRef.current += 1
+                setIsLoading(Boolean(triggerSearchOnFocus || nextValue.trim()))
+                setIsLoadingMore(false)
+                setLoadMoreError(false)
+                setHasSearchError(false)
+              }
               inputProps?.onValueChange?.(nextValue)
             }}
             onBlur={(event) => {
-              if (!onScrollbar) setOpen(false)
               inputProps?.onBlur?.(event)
             }}
             onFocus={(event) => {
@@ -386,6 +434,27 @@ const MultipleSelector = React.forwardRef<MultipleSelectorRef, MultipleSelectorP
                 </>
               )}
             </CommandList>
+          ) : null}
+          {open && !isLoading && !hasSearchError && onLoadMore && hasMore ? (
+            <div className="border-t border-border p-1">
+              {loadMoreError ? <p role="alert" className="px-2 py-1 text-xs text-error">Unable to load more options.</p> : null}
+              <button
+                type="button"
+                className="w-full rounded-md px-2 py-2 text-left text-sm text-text-secondary hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={isLoadingMore}
+                aria-busy={isLoadingMore}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+                }}
+                onMouseDown={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                }}
+                onClick={() => void loadMore()}
+              >
+                {isLoadingMore ? 'Loading more...' : loadMoreLabel}
+              </button>
+            </div>
           ) : null}
         </div>
       </div>

@@ -134,7 +134,7 @@ function ProductImageGallery({ product }: { product: Product }) {
   )
 }
 
-function ProductDetailsContent({ product }: { product: Product }) {
+export function ProductDetailsContent({ product }: { product: Product }) {
   const specs = getProductSpecs(product)
   const description = product.description?.trim()
   const shortDescription = product.shortDescription?.trim()

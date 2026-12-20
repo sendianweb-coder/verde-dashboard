@@ -24,9 +24,7 @@ export function getSearchResultHref(result: GlobalSearchResult, role: UserRole):
       return `/${workspace}/projects/${id}`
     case 'products':
       if (role === 'ACCOUNTANT') return null
-      return role === 'EMPLOYEE'
-        ? `/employee/requests/new?search=${encodeURIComponent(result.title)}`
-        : `/${workspace}/products/${id}`
+      return `/${workspace}/products/${id}`
     case 'requests':
       return role !== 'ACCOUNTANT' && /^REQ-\d{6,}$/.test(result.id)
         ? `/${workspace}/requests/${id}` : null

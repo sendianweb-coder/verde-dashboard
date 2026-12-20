@@ -19,8 +19,9 @@ export interface GetProjectOptionsParams {
 
 export async function getProjectOptions(
   params?: GetProjectOptionsParams,
+  signal?: AbortSignal,
 ): Promise<OffsetPaginatedResponse<ProjectOption>> {
-  const { data } = await apiClient.get<OffsetPaginatedResponse<ProjectOption>>('/projects/options', { params })
+  const { data } = await apiClient.get<OffsetPaginatedResponse<ProjectOption>>('/projects/options', { params, signal })
   return data
 }
 
