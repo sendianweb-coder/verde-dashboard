@@ -213,7 +213,7 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
   const currentUserRole = useAuthStore((state) => state.user?.role)
   const canManageProjectDetails = hasAdminPowers(currentUserRole) || currentUserRole === 'STORE_KEEPER' || currentUserRole === 'EMPLOYEE'
   const canManageAssignments = hasAdminPowers(currentUserRole)
-  const projectsQuery = useProjects()
+  const projectsQuery = useProjects({ includeInactive: true })
   const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(false)
   const [createDraft, setCreateDraft, clearCreateDraft] = usePageSessionState<ProjectDraft>('project-create', EMPTY_PROJECT_DRAFT)
   const newProjectName = createDraft.name
@@ -363,14 +363,30 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
                     Edit project
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    disabled={!row.original.isActive}
-                    className="text-error focus:text-error"
-                    onSelect={() => setProjectPendingDeactivation(row.original)}
-                  >
-                    <Power className="size-4" />
-                    Deactivate
-                  </DropdownMenuItem>
+                  {row.original.isActive ? (
+                    <DropdownMenuItem
+                      className="text-error focus:text-error"
+                      onSelect={() => setProjectPendingDeactivation(row.original)}
+                    >
+                      <Power className="size-4" />
+                      Deactivate
+                    </DropdownMenuItem>
+                  ) : (
+                    <DropdownMenuItem
+                      disabled={updateProjectMutation.isPending}
+                      onSelect={async () => {
+                        try {
+                          await updateProjectMutation.mutateAsync({ id: row.original.id, payload: { isActive: true } })
+                          toast.success('Project reactivated')
+                        } catch (error) {
+                          toast.error(getErrorMessage(error, { context: 'update' }))
+                        }
+                      }}
+                    >
+                      <Power className="size-4" />
+                      {updateProjectMutation.isPending && updateProjectMutation.variables?.id === row.original.id ? 'Reactivating...' : 'Reactivate'}
+                    </DropdownMenuItem>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : null}
@@ -378,7 +394,7 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
         ),
       },
     ],
-    [canManageProjectDetails, location.pathname, location.search, projectDetailBasePath, setEditingProjectId],
+    [canManageProjectDetails, location.pathname, location.search, projectDetailBasePath, setEditingProjectId, updateProjectMutation],
   )
 
   const handleCreateProject = async (event: FormEvent<HTMLFormElement>) => {
@@ -457,7 +473,7 @@ export function ProjectsManagementPage({ projectDetailBasePath }: ProjectsManage
     <section className="space-y-6">
       <PageHeader
         title="Project Management"
-        subtitle="Track and maintain active project records"
+        subtitle="Track and maintain active and inactive project records"
         action={
           canManageProjectDetails ? (
             <Button type="button" onClick={() => setIsCreateProjectOpen(true)}>

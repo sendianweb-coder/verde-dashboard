@@ -7,6 +7,7 @@ import {
   getProjectOptions,
   getProjects,
   type GetProjectOptionsParams,
+  type GetProjectsParams,
   updateProject,
 } from '@/api/projects.api'
 import type { CreateProjectPayload, UpdateProjectPayload } from '@/types/project'
@@ -15,15 +16,15 @@ const PROJECTS_LIST_STALE_TIME = 60_000
 
 export const projectsQueryKeys = {
   all: ['projects'] as const,
-  list: () => ['projects', 'list'] as const,
+  list: (params?: GetProjectsParams) => ['projects', 'list', params] as const,
   options: (params?: GetProjectOptionsParams) => ['projects', 'options', params] as const,
   detail: (id: string) => ['projects', 'detail', id] as const,
 }
 
-export function useProjects() {
+export function useProjects(params?: GetProjectsParams) {
   return useQuery({
-    queryKey: projectsQueryKeys.list(),
-    queryFn: getProjects,
+    queryKey: projectsQueryKeys.list(params),
+    queryFn: () => getProjects(params),
     staleTime: PROJECTS_LIST_STALE_TIME,
   })
 }

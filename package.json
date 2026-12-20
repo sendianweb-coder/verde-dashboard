@@ -20,7 +20,7 @@
     "test:audit": "node --test scripts/auditLog.selfcheck.mjs",
     "test:pwa": "node --test src/lib/pwa/pwa.test.mjs",
     "test:notifications": "node --test src/lib/notifications.test.mjs src/lib/notificationUi.test.mjs",
-    "test:projects": "node src/lib/projectHub.test.mjs && node src/lib/projectHubCache.test.mjs",
+    "test:projects": "node src/lib/projectHub.test.mjs && node src/lib/projectHubCache.test.mjs && node src/lib/projectLifecycle.test.mjs",
     "test:products-list": "node src/lib/productsListState.test.ts && node src/lib/productCatalog.test.ts && node src/pages/shared/productsNavigation.test.mjs",
     "test:page-state": "node src/lib/pageSessionState.test.ts && node src/lib/dataTableState.test.ts && node src/lib/userProfileDraft.test.ts && node src/lib/requestReturnDraft.test.ts && node src/lib/requestEditDraft.test.ts && node src/lib/pageSessionWiring.test.mjs",
     "test:push": "node --test src/lib/pwa/push.test.mjs"

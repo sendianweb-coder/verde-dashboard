@@ -2,8 +2,12 @@ import { apiClient } from '@/api/client'
 import type { ApiSuccessResponse, OffsetPaginatedResponse } from '@/types/common'
 import type { CreateProjectPayload, Project, ProjectOption, ProjectWithStockDetails, UpdateProjectPayload } from '@/types/project'
 
-export async function getProjects(): Promise<Project[]> {
-  const { data } = await apiClient.get<ApiSuccessResponse<Project[]>>('/projects')
+export interface GetProjectsParams {
+  includeInactive?: boolean
+}
+
+export async function getProjects(params?: GetProjectsParams): Promise<Project[]> {
+  const { data } = await apiClient.get<ApiSuccessResponse<Project[]>>('/projects', { params })
   return data.data
 }
 
