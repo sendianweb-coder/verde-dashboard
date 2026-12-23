@@ -1,6 +1,8 @@
 import {
   CellStyleModule,
   ClientSideRowModelModule,
+  ExternalFilterModule,
+  type IRowNode,
   ColumnApiModule,
   type ColDef,
   type CellEditRequestEvent,
@@ -45,6 +47,7 @@ if (import.meta.env.DEV) enableDevValidations()
 
 const modules = [
   ClientSideRowModelModule,
+  ExternalFilterModule,
   ColumnApiModule,
   GridStateModule,
   TextEditorModule,
@@ -80,6 +83,8 @@ const visibilityValues = ['visible', 'hidden', '']
 
 type Props = {
   rows: InventoryGridRow[]
+  searchActive: boolean
+  matchesProduct: (row: InventoryGridRow) => boolean
   sheet: InventoryWorkbookSheetMetadata
   role: UserRole | null
   columnLayout: InventoryColumnLayout
@@ -157,7 +162,7 @@ function ToggleCell({ row, field, onEdit, disabled }: { row: InventoryGridRow; f
   )
 }
 
-export function InventoryDataGrid({ rows, sheet, role, columnLayout, onColumnLayoutChange, isBusy = false, onCellEditRequest, onGalleryClick, onSelectionChanged, onGridReady, getGalleryItems, isGalleryBusy, isRowEditable = () => true, focusDraftId, pinnedDraftIds, onDraftFocused, onEditingChanged, onDiscardDraft }: Props) {
+export function InventoryDataGrid({ rows, searchActive, matchesProduct, sheet, role, columnLayout, onColumnLayoutChange, isBusy = false, onCellEditRequest, onGalleryClick, onSelectionChanged, onGridReady, getGalleryItems, isGalleryBusy, isRowEditable = () => true, focusDraftId, pinnedDraftIds, onDraftFocused, onEditingChanged, onDiscardDraft }: Props) {
   const apiRef = useRef<GridApi<InventoryGridRow> | null>(null)
   const [gridReadyVersion, setGridReadyVersion] = useState(0)
   const { pinnedTopRows, bodyRows } = useMemo(() => partitionInventoryGridRows(rows, pinnedDraftIds), [pinnedDraftIds, rows])
@@ -166,6 +171,8 @@ export function InventoryDataGrid({ rows, sheet, role, columnLayout, onColumnLay
   const validateBrowse = useCallback((value: unknown) => getInventoryGridBrowseState(value, browseColumnIds), [browseColumnIds])
   const [browse, setBrowse] = usePageSessionState(`inventory-grid-browse:${sheet.sheetId}`, {}, true, validateBrowse)
   const [initialBrowse] = useState<GridState>(() => ({ ...validateBrowse(browse), partialColumnState: true }))
+  const isExternalFilterPresent = useCallback(() => searchActive, [searchActive])
+  const doesExternalFilterPass = useCallback((node: IRowNode<InventoryGridRow>) => !node.data || node.data.kind !== 'persisted' || matchesProduct(node.data), [matchesProduct])
   const hasDraftRows = rows.some((row) => row.kind === 'draft')
   const hasRowErrors = rows.some((row) => Boolean(row.error))
   const systemColumnIds = useMemo(() => [hasRowErrors ? 'error' : null, hasDraftRows ? 'draftActions' : null].filter((columnId): columnId is string => Boolean(columnId)), [hasDraftRows, hasRowErrors])
@@ -247,6 +254,11 @@ export function InventoryDataGrid({ rows, sheet, role, columnLayout, onColumnLay
             return JSON.stringify(current) === JSON.stringify(next) ? current : next
           })}
           rowData={bodyRows}
+          isExternalFilterPresent={isExternalFilterPresent}
+          doesExternalFilterPass={doesExternalFilterPass}
+          onModelUpdated={({ api }) => {
+            for (const node of api.getSelectedNodes()) if (!node.displayed) node.setSelected(false)
+          }}
           pinnedTopRowData={pinnedTopRows}
           columnDefs={columnDefs}
           maintainColumnOrder
@@ -274,7 +286,7 @@ export function InventoryDataGrid({ rows, sheet, role, columnLayout, onColumnLay
           }}
           onCellEditingStarted={() => onEditingChanged(true)}
           onCellEditingStopped={() => onEditingChanged(false)}
-          overlayNoRowsTemplate="No products in this category. Use Add product to create a draft."
+          overlayNoRowsTemplate={searchActive ? 'No matching products shown. Try another category, clear search, or check this category’s column filters. New drafts remain pinned above.' : 'No products shown in this category. Check column filters or use Add product to create a draft.'}
         />
       </div>
     </AgGridProvider>

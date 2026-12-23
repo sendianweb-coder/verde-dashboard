@@ -19,6 +19,7 @@ import { usePaginatedProducts, useProducts } from '@/hooks/useProducts'
 import { useCreateProject } from '@/hooks/useProjects'
 import { useCreateRequest } from '@/hooks/useRequests'
 import { getErrorMessage } from '@/lib/errors'
+import { trackAnalyticsEvent } from '@/lib/analytics'
 import { clampRequestQuantity, MIN_QUANTITY } from '@/lib/quantity'
 import { validateEmployeeRequestDraft, type EmployeeRequestDraft } from '@/lib/employeeRequestDraft'
 import { stockFilterLabels, type ProductStockFilter } from '@/lib/requestCatalog'
@@ -31,6 +32,13 @@ const EMPTY_PRODUCTS: Product[] = []
 const EMPTY_REQUEST_ITEMS: CreateRequestFormValues['items'] = []
 
 export function EmployeeNewRequestPage() {
+  const didTrackWorkflowStart = useRef(false)
+  useEffect(() => {
+    if (didTrackWorkflowStart.current) return
+    didTrackWorkflowStart.current = true
+    trackAnalyticsEvent('request_workflow_started')
+  }, [])
+
   const navigate = useNavigate()
   const location = useLocation()
   const [searchParams] = useSearchParams()

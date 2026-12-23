@@ -20,6 +20,7 @@ import { useCreateProject } from '@/hooks/useProjects'
 import { useCreateRequest } from '@/hooks/useRequests'
 import { usePageSessionState } from '@/hooks/usePageSessionState'
 import { getErrorMessage } from '@/lib/errors'
+import { trackAnalyticsEvent } from '@/lib/analytics'
 import { clampRequestQuantity, MIN_QUANTITY } from '@/lib/quantity'
 import { stockFilterLabels, type ProductStockFilter } from '@/lib/requestCatalog'
 import { createRequestSchema, type CreateRequestFormValues } from '@/lib/validators'
@@ -41,6 +42,13 @@ const EMPTY_NEW_REQUEST_DRAFT: NewRequestDraft = {
 }
 
 export function AdminNewRequestPage() {
+  const didTrackWorkflowStart = useRef(false)
+  useEffect(() => {
+    if (didTrackWorkflowStart.current) return
+    didTrackWorkflowStart.current = true
+    trackAnalyticsEvent('request_workflow_started')
+  }, [])
+
   const navigate = useNavigate()
   const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(false)
   const [draft, setDraft, clearDraft, draftRestored] = usePageSessionState<NewRequestDraft>('new-request', EMPTY_NEW_REQUEST_DRAFT)

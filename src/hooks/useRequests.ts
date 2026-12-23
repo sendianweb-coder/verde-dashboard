@@ -24,6 +24,7 @@ import type {
   ReturnRequestPayload,
   UpdateRequestPayload,
 } from '@/types/request'
+import { trackAnalyticsEvent } from '@/lib/analytics'
 import { productsQueryKeys } from './useProducts'
 
 const PROJECT_HUB_QUERY_KEY = ['projects'] as const
@@ -72,11 +73,13 @@ export function useCreateRequest() {
   return useMutation({
     mutationFn: (payload: CreateRequestPayload) => createRequest(payload),
     onSuccess: () => {
+      trackAnalyticsEvent('request_submission_succeeded')
       void queryClient.invalidateQueries({ queryKey: requestsQueryKeys.all })
       void queryClient.invalidateQueries({ queryKey: ADMIN_REQUEST_QUEUE_QUERY_KEY })
       void queryClient.invalidateQueries({ queryKey: productsQueryKeys.all })
       void queryClient.invalidateQueries({ queryKey: PROJECT_HUB_QUERY_KEY })
     },
+    onError: () => trackAnalyticsEvent('request_submission_failed'),
   })
 }
 

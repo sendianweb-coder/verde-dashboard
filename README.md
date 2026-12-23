@@ -71,3 +71,13 @@ export default defineConfig([
   },
 ])
 ```
+
+## PostHog (opt-in)
+
+The browser SDK initializes only when `VITE_POSTHOG_ENABLED=true` and both `VITE_POSTHOG_PROJECT_TOKEN` and `VITE_POSTHOG_HOST` are set to non-empty values (the host must be an absolute HTTP(S) URL, e.g. `https://us.i.posthog.com` for US Cloud). Vite embeds these values at build time, so changing production configuration requires a new build and deployment. Use the public project token, never a secret API key; leave the flag `false` until the project host/token and privacy approval are available.
+
+Explicit events only: `request_workflow_started`, `request_submission_succeeded`, `request_submission_failed`, and `inventory_grid_opened`. Submission outcomes are recorded only around the create-request API mutation; client-side validation failures are not reported; server-side rejections, including stock conflicts, are counted as failures. No request, project, product, user, URL, notes, or other form values are sent as event properties.
+
+The SDK disables autocapture, rage clicks, pageviews/pageleaves, session replay, exception/performance capture, feature-flag requests, surveys, conversations, and external scripts. Persistence is memory-only and person profiles are disabled. A `before_send` allowlist retains only the public project token, an anonymous SDK-generated `distinct_id`, and the disabled-person-processing flag in event properties; URL/referrer/browser/session metadata and any other properties are stripped. The anonymous ID exists only for the current page load (SPA navigation stays within that load). This does not prevent the PostHog endpoint or network infrastructure from observing transport metadata such as source IP or browser-sent request headers; confirm the project's IP handling, GeoIP enrichment and retention settings before enabling collection; client-side event filtering cannot prevent transport-level IP exposure.
+
+PostHog exception reporting and source-map uploads are not configured. Existing application/router error handling remains unchanged.

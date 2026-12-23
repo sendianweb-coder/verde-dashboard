@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
-import { AlertCircle, CheckCircle2, Columns3, Maximize2, Minimize2, Plus, RefreshCw, Save, Trash2, Upload } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Columns3, Maximize2, Minimize2, Plus, RefreshCw, Save, Search, Trash2, Upload, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -31,6 +31,7 @@ import {
 } from '@/hooks/useInventoryWorkbook'
 import { useRuntimeSettings, useUpdateSettings } from '@/hooks/useSettings'
 import { getErrorMessage } from '@/lib/errors'
+import { trackAnalyticsEvent } from '@/lib/analytics'
 import {
   getAvailableInventoryColumns,
   getDefaultInventoryColumnLayout,
@@ -83,6 +84,7 @@ import {
 } from '@/lib/inventoryGrid/gallery'
 import type { GalleryMutationResponse, GalleryMutationPayload } from '@/types/inventoryWorkbook'
 import { getWorkbookRefreshMode } from '@/lib/inventoryGrid/refreshPolicy'
+import { createInventoryProductMatcher, getInventorySearchCounts } from '@/lib/inventoryGrid/search'
 import { hasAdminPowers } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 import { usePageSessionState } from '@/hooks/usePageSessionState'
@@ -121,12 +123,24 @@ type OptionalColumnDraft = { started: boolean; values: InventoryWorkbookOptional
 const EMPTY_OPTIONAL_COLUMN_DRAFT: OptionalColumnDraft = { started: false, values: [] }
 const validateOptionalColumnDraft = (value: unknown): OptionalColumnDraft | null => value && typeof value === 'object' && !Array.isArray(value) && typeof (value as { started?: unknown }).started === 'boolean' && Array.isArray((value as { values?: unknown }).values) && (value as { values: unknown[] }).values.every((key) => typeof key === 'string' && OPTIONAL_COLUMNS.some((column) => column.key === key)) ? value as OptionalColumnDraft : null
 
+const validateProductSearch = (value: unknown) => typeof value === 'string' ? value : null
+
 const getFieldFromEvent = (event: CellEditRequestEvent<InventoryGridRow>) => event.colDef.field as InventoryWorkbookWritableField | undefined
 
 export function InventoryGridPage() {
+  const didTrackGridOpen = useRef(false)
+  useEffect(() => {
+    if (didTrackGridOpen.current) return
+    didTrackGridOpen.current = true
+    trackAnalyticsEvent('inventory_grid_opened')
+  }, [])
+
   const role = useAuthStore((state) => state.role)
   const actorId = useAuthStore((state) => state.user?.id)
   const [storedGridDraft, setStoredGridDraft, clearStoredGridDraft, gridDraftRestored] = usePageSessionState<InventoryGridStoredDraft>('inventory-grid-draft', EMPTY_INVENTORY_GRID_DRAFT, true, validateInventoryGridStoredDraft)
+  const [productSearch, setProductSearch] = usePageSessionState('inventory-grid-product-search', '', true, validateProductSearch)
+  const searchActive = productSearch.trim().length > 0
+  const matchesProduct = useMemo(() => createInventoryProductMatcher(productSearch), [productSearch])
   const [staleGridChanges, setStaleGridChanges] = useState<InventoryGridStoredChange[]>([])
   const [orphanedGridDrafts, setOrphanedGridDrafts] = useState<InventoryGridStoredProductDraft[]>([])
   const [restoredGridWork, setRestoredGridWork] = useState(false)
@@ -352,6 +366,7 @@ export function InventoryGridPage() {
   }, [activeSheet, columnLayoutKey, handleColumnLayoutChange, role])
 
   const activeRows = useMemo(() => rows.filter((row) => row.sheetId === activeSheet?.sheetId), [activeSheet?.sheetId, rows])
+  const searchCounts = useMemo(() => getInventorySearchCounts(rows, session?.sheets.map((sheet) => sheet.sheetId) ?? [], matchesProduct), [matchesProduct, rows, session?.sheets])
   const dirtyChanges = useMemo(() => session ? buildDirtyChanges(rows, session) : [], [rows, session])
   const unresolvedDrafts = useMemo(() => rows.filter((row) => row.kind === 'draft' && draftStates.get(row.id) !== 'created'), [draftStates, rows])
 
@@ -1018,6 +1033,13 @@ export function InventoryGridPage() {
     setDraftResults((current) => current.filter((result) => result.id !== draft.id))
     historyRef.current = { undo: historyRef.current.undo.filter((entry) => entry.rowId !== draft.id), redo: historyRef.current.redo.filter((entry) => entry.rowId !== draft.id) }
   }, [draftStates, gallerySelection?.rowId, setPendingGallery, setStagedGallery, setValidationErrors, updateRows])
+  const changeProductSearch = (value: string) => {
+    if (busyRef.current) return
+    gridApiRef.current?.stopEditing()
+    gridApiRef.current?.deselectAll()
+    setSelectedRowId(null)
+    setProductSearch(value)
+  }
   const selectSheet = (sheetId: string) => {
     gridApiRef.current?.stopEditing()
     gridApiRef.current?.deselectAll()
@@ -1104,10 +1126,21 @@ export function InventoryGridPage() {
     {hasAdminPowers(role) ? <Dialog open={categoryDialogOpen} onOpenChange={closeCategoryDialog}><DialogContent><DialogHeader><DialogTitle>Create category</DialogTitle><DialogDescription>Add a local category and refresh the workbook to create its sheet.</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={createCategory}><FormField htmlFor="inventory-category-name" label="Category name"><Input id="inventory-category-name" disabled={isSaving} value={categoryName} onChange={(event) => setCategoryName(event.target.value)} /></FormField><FormField htmlFor="inventory-category-description" label="Description" hint="Optional"><Input id="inventory-category-description" disabled={isSaving} value={categoryDescription} onChange={(event) => setCategoryDescription(event.target.value)} /></FormField>{saveError ? <p role="alert" className="text-sm text-red-700">{saveError}</p> : null}<DialogFormActions isSubmitting={createCategoryMutation.isPending} submitLabel="Create category" submittingLabel="Creating..." onCancel={() => closeCategoryDialog(false)} /></form></DialogContent></Dialog> : null}
 
     {activeSheet ? <div ref={gridCardRef} className="inventory-grid-workspace overflow-hidden rounded-xl border border-border bg-white">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3"><div><h2 className="text-base font-semibold">{query.data?.workbook.name || 'Verde Inventory'}</h2><p role="status" aria-live="polite" className="text-sm text-text-secondary">{productCount} products · {session.sheets.length} categories · {statusText}{dirtyCellCount ? ` · ${dirtyChanges.length} changed rows / ${dirtyCellCount} cells` : ''}{autosaveEnabled ? ' · autosave on' : ' · manual save'}</p></div><Button variant="secondary" size="sm" aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} onClick={() => void handleFullscreen()}>{isFullscreen ? <Minimize2 /> : <Maximize2 />}{isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}</Button></div>
+      <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
+        <div className="min-w-0 flex-1 sm:flex-none"><h2 className="text-base font-semibold">{query.data?.workbook.name || 'Verde Inventory'}</h2><p role="status" aria-live="polite" className="text-sm text-text-secondary">{productCount} products · {session.sheets.length} categories · {statusText}{dirtyCellCount ? ` · ${dirtyChanges.length} changed rows / ${dirtyCellCount} cells` : ''}{autosaveEnabled ? ' · autosave on' : ' · manual save'}</p></div>
+        <div className="relative order-last w-full min-w-0 sm:order-none sm:ml-auto sm:w-80 sm:flex-1 sm:max-w-96">
+          <label htmlFor="inventory-product-search" className="sr-only">Search products</label>
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-text-secondary" aria-hidden="true" />
+          <Input id="inventory-product-search" type="search" className={cn('pl-9 [&::-webkit-search-cancel-button]:appearance-none', productSearch && 'pr-9')} placeholder="Search product name or SKU…" value={productSearch} disabled={isSaving} aria-describedby="inventory-product-search-hint" onFocus={() => gridApiRef.current?.stopEditing()} onChange={(event) => changeProductSearch(event.target.value)} />
+          {productSearch ? <button type="button" aria-label="Clear search" className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 text-text-secondary hover:text-text-primary focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:outline-none disabled:opacity-50" disabled={isSaving} onClick={() => changeProductSearch('')}><X className="size-4" aria-hidden="true" /></button> : null}
+          <p id="inventory-product-search-hint" className="sr-only">Search all categories by name or SKU. Column filters still apply to the current category. Counts exclude new drafts.</p>
+        </div>
+        <Button variant="secondary" size="sm" className="shrink-0" aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} onClick={() => void handleFullscreen()}>{isFullscreen ? <Minimize2 /> : <Maximize2 />}{isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}</Button>
+      </div>
+      {searchActive ? <p role="status" className="border-b border-border px-4 py-2 text-sm text-text-secondary">{searchCounts.matches} product matches across all categories. Category tabs show matches / total.{searchCounts.bySheet.get(activeSheet.sheetId)?.matches === 0 ? ' No matching products in this category. Open another category or clear search. New drafts remain visible.' : ''}</p> : null}
       {fullscreenError ? <div role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{fullscreenError}</div> : null}
       {gridActions}
-      <div className="inventory-grid-tabs" role="tablist" aria-label="Inventory categories">{session.sheets.map((sheet) => { const count = rows.filter((row) => row.sheetId === sheet.sheetId && row.kind === 'persisted').length; const dirty = dirtyChanges.some((change) => change.sheetId === sheet.sheetId) || unresolvedDrafts.some((row) => row.sheetId === sheet.sheetId); return <button key={sheet.sheetId} id={`inventory-category-${sheet.sheetId}`} type="button" role="tab" aria-controls="inventory-grid-panel" tabIndex={sheet.sheetId === activeSheet.sheetId ? 0 : -1} aria-selected={sheet.sheetId === activeSheet.sheetId} disabled={isSaving} className={cn('inventory-grid-tab', sheet.sheetId === activeSheet.sheetId && 'is-active')} onClick={() => selectSheet(sheet.sheetId)} onKeyDown={(event) => {
+      <div className="inventory-grid-tabs" role="tablist" aria-label="Inventory categories">{session.sheets.map((sheet) => { const count = searchCounts.bySheet.get(sheet.sheetId)!; const dirty = dirtyChanges.some((change) => change.sheetId === sheet.sheetId) || unresolvedDrafts.some((row) => row.sheetId === sheet.sheetId); return <button key={sheet.sheetId} id={`inventory-category-${sheet.sheetId}`} type="button" role="tab" aria-controls="inventory-grid-panel" tabIndex={sheet.sheetId === activeSheet.sheetId ? 0 : -1} aria-selected={sheet.sheetId === activeSheet.sheetId} disabled={isSaving} className={cn('inventory-grid-tab', sheet.sheetId === activeSheet.sheetId && 'is-active')} onClick={() => selectSheet(sheet.sheetId)} onKeyDown={(event) => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
         const index = session.sheets.findIndex((candidate) => candidate.sheetId === sheet.sheetId)
@@ -1115,9 +1148,9 @@ export function InventoryGridPage() {
         const nextSheet = session.sheets[nextIndex]
         selectSheet(nextSheet.sheetId)
         document.getElementById(`inventory-category-${nextSheet.sheetId}`)?.focus()
-      }}>{sheet.categoryName} <span>{count}{dirty ? ' ·' : ''}</span></button> })}</div>
+      }}>{sheet.categoryName} <span>{searchActive ? `${count.matches} / ${count.total}` : count.total}{dirty ? ' ·' : ''}</span></button> })}</div>
       <div id="inventory-grid-panel" role="tabpanel" aria-labelledby={`inventory-category-${activeSheet.sheetId}`} className={cn('inventory-grid-host', isSaving && 'is-busy')} inert={isSaving}>
-        <InventoryDataGrid key={`${actorId}:${role}:${activeSheet.sheetId}`} onDiscardDraft={discardDraft} onEditingChanged={setIsEditing} rows={activeRows} pinnedDraftIds={activePinnedDraftIds} sheet={activeSheet} role={role} columnLayout={columnLayout} onColumnLayoutChange={handleColumnLayoutChange} isBusy={isSaving} onGridReady={handleGridReady} onSelectionChanged={handleSelectionChanged} onCellEditRequest={handleEdit} getGalleryItems={getGalleryItems} isGalleryBusy={isGalleryRowBusy} isRowEditable={isRowEditable} onGalleryClick={handleGalleryClick} focusDraftId={draftFocusId} onDraftFocused={handleDraftFocused} />
+        <InventoryDataGrid key={`${actorId}:${role}:${activeSheet.sheetId}`} onDiscardDraft={discardDraft} onEditingChanged={setIsEditing} rows={activeRows} searchActive={searchActive} matchesProduct={matchesProduct} pinnedDraftIds={activePinnedDraftIds} sheet={activeSheet} role={role} columnLayout={columnLayout} onColumnLayoutChange={handleColumnLayoutChange} isBusy={isSaving} onGridReady={handleGridReady} onSelectionChanged={handleSelectionChanged} onCellEditRequest={handleEdit} getGalleryItems={getGalleryItems} isGalleryBusy={isGalleryRowBusy} isRowEditable={isRowEditable} onGalleryClick={handleGalleryClick} focusDraftId={draftFocusId} onDraftFocused={handleDraftFocused} />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-slate-50 px-4 py-2 text-xs text-text-secondary"><span>{activeRows.length} rows in {activeSheet.categoryName}</span></div>
     </div> : <div className="rounded-xl border border-border bg-surface p-10 text-center"><h2 className="font-semibold">No inventory categories</h2><p className="mt-1 text-sm text-text-secondary">An Admin can create a category to start adding products.</p></div>}

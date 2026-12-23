@@ -7,7 +7,13 @@ import App from './App.tsx'
 import { queryClient } from '@/lib/queryClient'
 import { initInstallPromptCapture } from '@/lib/pwa/install'
 import { initServiceWorker } from '@/lib/pwa/serviceWorker'
+import { initializePostHog } from '@/lib/analytics'
 
+initializePostHog(
+  import.meta.env.VITE_POSTHOG_ENABLED,
+  import.meta.env.VITE_POSTHOG_PROJECT_TOKEN,
+  import.meta.env.VITE_POSTHOG_HOST,
+)
 initInstallPromptCapture()
 initServiceWorker()
 

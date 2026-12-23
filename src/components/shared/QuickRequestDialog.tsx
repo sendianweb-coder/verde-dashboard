@@ -20,6 +20,7 @@ import { useProducts } from '@/hooks/useProducts'
 import { useCreateRequest } from '@/hooks/useRequests'
 import { getErrorMessage } from '@/lib/errors'
 import { createRequestSchema, type CreateRequestFormValues } from '@/lib/validators'
+import { trackAnalyticsEvent } from '@/lib/analytics'
 
 export function QuickRequestDialog() {
   const [open, setOpen] = useState(false)
@@ -89,6 +90,7 @@ export function QuickRequestDialog() {
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
+        if (nextOpen && !open) trackAnalyticsEvent('request_workflow_started')
         setOpen(nextOpen)
         if (!nextOpen) {
           setSelectedProject(null)
