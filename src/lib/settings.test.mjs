@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { accountingDateRange } from './accountingDates.ts'
-import { cleanSecretPatch, settingsImpactText } from './settingsForm.ts'
+import { applyRuntimeSettingsUpdate, cleanSecretPatch, generalSettingsAffectWorkbook, settingsImpactText, shouldRefreshInventoryWorkbook } from './settingsForm.ts'
 import { sanitiseDiagnosticText, setRuntimePreferences, getRuntimePreferences } from './runtimePreferences.ts'
 
 assert.deepEqual(cleanSecretPatch({ consumerKey: '', consumerSecret: '  ', webhookSecret: null, mediaPassword: 'replacement' }), { webhookSecret: null, mediaPassword: 'replacement' })
@@ -16,4 +16,22 @@ assert.equal(getRuntimePreferences(), undefined)
 const before = { accounting: { enabled: true, strictPosting: true, defaultCurrency: 'USD', timezone: 'UTC' } }
 const after = { accounting: { ...before.accounting, defaultCurrency: 'QAR', timezone: 'Asia/Qatar' } }
 assert.equal(settingsImpactText(before, after, 'accounting', {}).length, 2)
-console.info('Settings credential patches, timezone/DST ranges, and diagnostic redaction checks passed')
+const general = { appName: 'Verde', liveUpdates: false, inventoryAutosave: false, inventoryWorkbookColumns: ['height'], inventoryHiddenCategoryIds: [] }
+assert.equal(generalSettingsAffectWorkbook(general, { ...general, inventoryHiddenCategoryIds: ['CAT-1'] }), false, 'visibility changes do not affect workbook settings')
+assert.equal(generalSettingsAffectWorkbook(general, { ...general, inventoryWorkbookColumns: ['height', 'origin'] }), true)
+assert.equal(generalSettingsAffectWorkbook(general, { ...general, appName: 'Other' }), true)
+const runtime = { version: 1, general, accountingEnabled: false, errorEndpoint: '' }
+assert.equal(shouldRefreshInventoryWorkbook(runtime, { ...runtime, version: 2, general: { ...general, inventoryHiddenCategoryIds: ['CAT-1'] } }), false, 'hidden-only version bump keeps the workbook fresh')
+assert.equal(shouldRefreshInventoryWorkbook(runtime, { ...runtime, version: 2 }), true, 'other setting version bumps preserve existing refresh behavior')
+assert.equal(shouldRefreshInventoryWorkbook(runtime, { ...runtime, version: 2, general: { ...general, inventoryHiddenCategoryIds: ['CAT-1'], inventoryWorkbookColumns: ['origin'] } }), true, 'workbook-affecting changes still refresh')
+assert.equal(shouldRefreshInventoryWorkbook(runtime, { ...runtime, general: { ...general, inventoryHiddenCategoryIds: ['CAT-1'] } }), false)
+assert.equal(shouldRefreshInventoryWorkbook(runtime, { ...runtime, version: 2, accountingEnabled: true }), true)
+const newer = { ...runtime, version: 3, general: { ...general, inventoryHiddenCategoryIds: ['CAT-3'] } }
+assert.equal(applyRuntimeSettingsUpdate(newer, { version: 2, general: { ...general, inventoryHiddenCategoryIds: ['CAT-2'] } }), newer, 'older PATCH results cannot overwrite newer runtime state')
+assert.equal(applyRuntimeSettingsUpdate(newer, { version: 3, general: { ...general, appName: 'Stale' } }), newer, 'equal-version stale payloads are ignored')
+const updated = applyRuntimeSettingsUpdate(newer, { version: 4, general: { ...general, inventoryHiddenCategoryIds: ['CAT-4'] } })
+assert.equal(updated.version, 4)
+assert.deepEqual(updated.general.inventoryHiddenCategoryIds, ['CAT-4'])
+assert.equal(updated.accountingEnabled, newer.accountingEnabled)
+assert.equal(applyRuntimeSettingsUpdate(undefined, { version: 4, general }), undefined)
+console.info('Settings credential patches, timezone/DST ranges, diagnostic redaction, and runtime workbook refresh checks passed')

@@ -11,7 +11,7 @@
     "test:search": "node src/lib/globalSearch.test.ts",
     "test:quantities": "node src/lib/quantity.test.ts",
     "test:website-orders": "node src/lib/websiteOrders.test.ts && node src/lib/websiteOrderDetail.test.ts",
-    "test:inventory-grid": "node src/lib/inventoryGrid/gridAdapter.test.ts && node src/lib/inventoryGrid/gallery.test.ts && node src/lib/inventoryGrid/browseState.test.ts && node src/lib/inventoryGrid/search.test.ts",
+    "test:inventory-grid": "node src/lib/inventoryGrid/gridAdapter.test.ts && node src/lib/inventoryGrid/gallery.test.ts && node src/lib/inventoryGrid/browseState.test.ts && node src/lib/inventoryGrid/search.test.ts && node src/lib/inventoryGrid/categoryVisibility.test.ts",
     "test:requests": "node src/lib/requestEdit.test.ts",
     "test:permissions": "node src/lib/permissions.test.ts && node src/lib/productPrice.test.ts",
     "test:realtime": "node src/lib/realtimeNotifications.test.mjs",

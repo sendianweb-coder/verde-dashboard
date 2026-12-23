@@ -28,7 +28,7 @@ const validateSettingsDraft = (value: unknown, section: SettingsSection): Stored
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const candidate = value as StoredSettingsDraft
   if (!Number.isSafeInteger(candidate.baselineVersion) || candidate.baselineVersion < 0 || !candidate.values || typeof candidate.values !== 'object' || Array.isArray(candidate.values)) return null
-  const allowed: Record<SettingsSection, string[]> = { general: ['appName', 'liveUpdates', 'inventoryAutosave', 'inventoryWorkbookColumns'], accounting: ['enabled', 'autoInvoice', 'strictPosting', 'defaultCurrency', 'defaultTaxRate', 'paymentTermsDays', 'timezone'], connections: ['productSync'], access: ['sessionSeconds'] }
+  const allowed: Record<SettingsSection, string[]> = { general: ['appName', 'liveUpdates', 'inventoryAutosave', 'inventoryWorkbookColumns', 'inventoryHiddenCategoryIds'], accounting: ['enabled', 'autoInvoice', 'strictPosting', 'defaultCurrency', 'defaultTaxRate', 'paymentTermsDays', 'timezone'], connections: ['productSync'], access: ['sessionSeconds'] }
   return Object.keys(candidate.values).every((key) => allowed[section].includes(key)) ? candidate : null
 }
 function SettingsEditor({ initial, latest, section, reload }: { initial: AdminSettings; latest: AdminSettings; section: SettingsSection; reload: () => Promise<AdminSettings | undefined> }) {
@@ -91,6 +91,7 @@ function SettingsEditor({ initial, latest, section, reload }: { initial: AdminSe
     setSaveError(''); setSaveNotice('')
     try {
       const saved = await mutation.mutateAsync({ section, payload: { version: baseline.version, values: values[section], ...(section === 'connections' ? { secrets: cleanSecretPatch(secrets), testProofs: proofs } : {}), acknowledgeImpact: acknowledged } })
+      if (!('accounting' in saved)) throw new Error('The full settings response is unavailable. Reload before continuing.')
       reset(saved); setPending(null); setSaveNotice('Changes saved'); toast.success('Changes saved'); mutation.reset()
     } catch (error) {
       setSaveError(getErrorMessage(error))

@@ -4,7 +4,7 @@ export type InventoryWorkbookOptionalColumnKey =
   | 'featured' | 'catalogVisibility' | 'tags' | 'brand' | 'costPrice'
 
 export interface SettingsData {
-  general: { appName: string; liveUpdates: boolean; inventoryAutosave: boolean; inventoryWorkbookColumns: InventoryWorkbookOptionalColumnKey[] }
+  general: { appName: string; liveUpdates: boolean; inventoryAutosave: boolean; inventoryWorkbookColumns: InventoryWorkbookOptionalColumnKey[]; inventoryHiddenCategoryIds: string[] }
   accounting: { enabled: boolean; autoInvoice: boolean; strictPosting: boolean; defaultCurrency: string; defaultTaxRate: string; paymentTermsDays: number; timezone: string }
   connections: { storeUrl: string; mediaUsername: string; productSync: boolean }
   access: { sessionSeconds: number; errorEndpoint: string }

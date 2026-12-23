@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { SecretPatch, SettingsData, SettingsSection } from '@/types/settings'
+import type { RuntimeSettings, SecretPatch, SettingsData, SettingsSection } from '@/types/settings'
 
 const url = z.union([z.literal(''), z.string().url('Enter a complete website address')])
 export const settingsFormSchema = z.object({
@@ -11,6 +11,7 @@ export const settingsFormSchema = z.object({
       'latinName', 'potSize', 'height', 'unitOfMeasure', 'shape', 'origin', 'colorType', 'variety', 'grade', 'potType', 'supplierName',
       'salePrice', 'imageUrl', 'published', 'featured', 'catalogVisibility', 'tags', 'brand', 'costPrice',
     ])).max(19),
+    inventoryHiddenCategoryIds: z.array(z.string().trim().min(1).max(191)).max(1000).refine((ids) => new Set(ids).size === ids.length, 'Hidden categories must be unique'),
   }),
   accounting: z.object({ enabled: z.boolean(), autoInvoice: z.boolean(), strictPosting: z.boolean(), defaultCurrency: z.string().regex(/^[A-Z]{3}$/, 'Use three uppercase letters'), defaultTaxRate: z.string().regex(/^\d+(\.\d{1,4})?$/, 'Enter a percentage').refine((value) => Number(value) <= 100, 'Tax cannot exceed 100%'), paymentTermsDays: z.number().int().min(0).max(3650), timezone: z.string().refine((zone) => { try { new Intl.DateTimeFormat('en-US', { timeZone: zone }); return true } catch { return false } }, 'Choose a valid timezone') }),
   connections: z.object({ storeUrl: url, mediaUsername: z.string().max(191), productSync: z.boolean() }),
@@ -32,4 +33,37 @@ export function settingsImpactText(before: SettingsData, after: SettingsData, se
 
 export function cleanSecretPatch(patch: SecretPatch): SecretPatch {
   return Object.fromEntries(Object.entries(patch).filter(([, value]) => value === null || (typeof value === 'string' && value.trim() !== '')))
+}
+
+export function generalSettingsAffectWorkbook(previous: SettingsData['general'], next: SettingsData['general']): boolean {
+  return previous.appName !== next.appName ||
+    previous.liveUpdates !== next.liveUpdates ||
+    previous.inventoryAutosave !== next.inventoryAutosave ||
+    previous.inventoryWorkbookColumns.length !== next.inventoryWorkbookColumns.length ||
+    previous.inventoryWorkbookColumns.some((column, index) => column !== next.inventoryWorkbookColumns[index])
+}
+
+const sameCategoryIds = (previous: readonly string[], next: readonly string[]) => {
+  const nextIds = new Set(next)
+  return previous.length === nextIds.size && previous.every((id) => nextIds.has(id))
+}
+
+export function shouldRefreshInventoryWorkbook(previous: RuntimeSettings, next: RuntimeSettings): boolean {
+  const dataChanged = generalSettingsAffectWorkbook(previous.general, next.general) ||
+    previous.accountingEnabled !== next.accountingEnabled ||
+    previous.errorEndpoint !== next.errorEndpoint ||
+    previous.ledgerCurrency !== next.ledgerCurrency ||
+    JSON.stringify(previous.accounting ?? null) !== JSON.stringify(next.accounting ?? null)
+  if (dataChanged) return true
+  if (previous.version === next.version) return false
+  // A version bump from hide/restore only changes tab visibility, not workbook data.
+  return sameCategoryIds(previous.general.inventoryHiddenCategoryIds, next.general.inventoryHiddenCategoryIds)
+}
+
+export function applyRuntimeSettingsUpdate(
+  current: RuntimeSettings | undefined,
+  saved: Pick<RuntimeSettings, 'version' | 'general'>,
+): RuntimeSettings | undefined {
+  if (!current || saved.version <= current.version) return current
+  return { ...current, version: saved.version, general: saved.general }
 }

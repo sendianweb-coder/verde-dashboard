@@ -15,7 +15,7 @@ export async function getAdminSettings() {
   return data.data
 }
 export async function updateSettings(section: SettingsSection, payload: SettingsPatch) {
-  const { data } = await apiClient.patch<ApiSuccessResponse<AdminSettings>>(`/admin/settings/${section}`, payload)
+  const { data } = await apiClient.patch<ApiSuccessResponse<AdminSettings | Pick<AdminSettings, 'general' | 'version'>>>(`/admin/settings/${section}`, payload)
   return data.data
 }
 export async function testSettingsConnection(provider: ConnectionProvider, payload: { version: number; values: SettingsData['connections']; secrets: SecretPatch }) {
